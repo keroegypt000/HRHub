@@ -13,6 +13,8 @@ import { logAudit } from '@/lib/audit';
 import { parseAttPhoto, parseUserPhotos, savePunchPhoto, saveUserPhotos } from '@/lib/zk/photos';
 import { upsertDeviceAuto, touchDevice } from '@/lib/zk/devices';
 import { ingestPunches } from '@/lib/zk/ingest';
+import { saveUserRecords, getUserRecords, parseAttUserRecords, parseAccUserRecords } from '@/lib/zk/user-records';
+import { queueCommands } from '@/lib/zk/adms';
 import {
   isAccRequest, markAccDevice, accConfigText, parseRtlog, parseAccPhoto, parseAccUsers, parseAccTransactions,
 } from '@/lib/zk/acc';
@@ -68,6 +70,10 @@ export async function GET(req: NextRequest) {
     // أجهزة التحكم بالدخول (SpeedFace وغيرها) تنتظر إعدادات بروتوكول acc
     if (isAccRequest(params)) {
       await markAccDevice(sn).catch(() => {});
+      // نحتاج سجلات المستخدمين الكاملة لمزامنة الأسماء — نطلبها مرة لو لم تصل بعد
+      if (!Object.keys(await getUserRecords(sn).catch(() => ({}))).length) {
+        await queueCommands(sn, ['DATA QUERY tablename=user,fielddesc=*,filter=*']).catch(() => {});
+      }
       return new Response(accConfigText(sn), { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }
     return new Response(await handshakeText(sn), {
@@ -125,6 +131,7 @@ export async function POST(req: NextRequest) {
       if (photo) await savePunchPhoto(sn, photo).catch(() => {});
     } else if (tablename === 'user') {
       await saveDeviceUsers(sn, parseAccUsers(text)).catch(() => 0);
+      await saveUserRecords(sn, parseAccUserRecords(text)).catch(() => 0);
     } else if (tablename === 'transaction') {
       await ingestPunches(sn, parseAccTransactions(text)).catch((e) => console.error('[acc transaction]', e));
     }
@@ -154,6 +161,7 @@ export async function POST(req: NextRequest) {
     await saveStamp(sn, 'OPERLOG', params.get('Stamp')).catch(() => {});
     // أسماء المستخدمين تأتي ضمن OPERLOG بصيغة USER PIN=..	Name=..
     await saveDeviceUsers(sn, parseUSERINFO(body)).catch(() => 0);
+    await saveUserRecords(sn, parseAttUserRecords(body)).catch(() => 0);
   }
   if (table === 'OPERLOG' || table === 'USERPIC' || table === 'BIOPHOTO') return new Response('OK', { status: 200 });
 
@@ -161,6 +169,7 @@ export async function POST(req: NextRequest) {
   if (table === 'USERINFO' || table === 'FP') {
     const users = parseUSERINFO(body);
     await saveDeviceUsers(sn, users).catch(() => 0);
+    await saveUserRecords(sn, parseAttUserRecords(body)).catch(() => 0);
     let linked = 0;
     for (const u of users) {
       const emp = await resolveEmployeeByPin(u.pin);

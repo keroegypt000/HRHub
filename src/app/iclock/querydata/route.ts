@@ -7,6 +7,7 @@ import { touchDevice, clientIp } from '@/lib/zk/devices';
 import { ingestPunches } from '@/lib/zk/ingest';
 import { parseAccUsers, parseAccTransactions } from '@/lib/zk/acc';
 import { logAudit } from '@/lib/audit';
+import { saveUserRecords, parseAccUserRecords } from '@/lib/zk/user-records';
 
 export async function POST(req: NextRequest) {
   const params = req.nextUrl.searchParams;
@@ -23,6 +24,7 @@ export async function POST(req: NextRequest) {
   if (tablename.toLowerCase() === 'user') {
     const users = parseAccUsers(body);
     await saveDeviceUsers(sn, users).catch(() => 0);
+    await saveUserRecords(sn, parseAccUserRecords(body)).catch(() => 0);
     await logAudit({ action: 'sync', entity: 'device', entityId: sn, description: `مزامنة ${users.length} مستخدم من الجهاز ${sn}` }).catch(() => {});
   } else if (tablename.toLowerCase() === 'transaction') {
     await ingestPunches(sn, parseAccTransactions(body)).catch((e) => console.error('[acc querydata]', e));
