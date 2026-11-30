@@ -1,6 +1,8 @@
 // قاموس الترجمة العربية → الإنجليزية (يُولَّد من نصوص البرنامج)
 // لإضافة/تعديل ترجمة: عدّل القيمة هنا. القوالب تستخدم $1 $2 ... مكان القيم المتغيرة.
 export const EN_EXACT: Record<string, string> = {
+"كل الحركات بالصور": "All punches with photos",
+"عرض كل الحركات": "Show all punches",
 "للكل": "for all",
 "مخصص": "Custom",
 "مخفية": "Hidden",
@@ -1925,6 +1927,12 @@ export const EN_EXACT: Record<string, string> = {
 };
 
 export const EN_PATTERNS: [string, string][] = [
+["^عرض «أول وآخر بصمة» يُخفي (\\d+) حركة في منتصف اليوم، منها (\\d+) بالصور$",
+"The “first & last punch” view hides $1 mid-day punches ($2 with photos)"
+],
+["^عرض «أول وآخر بصمة» يُخفي (\\d+) حركة في منتصف اليوم$",
+"The “first & last punch” view hides $1 mid-day punches"
+],
 ["^حاضرون اليوم (\\d+) من (\\d+) موظفًا نشطًا$",
 "Present today: $1 of $2 active employees"
 ],

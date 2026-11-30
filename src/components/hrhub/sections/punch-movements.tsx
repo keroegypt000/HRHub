@@ -59,7 +59,16 @@ export function PunchMovementsSection({ companyName = '' }: { companyName?: stri
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return (data?.rows || []).filter((r) => (!firstLast || FIRST_LAST.has(r.kind)) && (!onlyPhotos || r.photoId) && (!q || [r.code, r.name, r.date, r.kind, r.device].some((v) => v.toLowerCase().includes(q))));
+    // «بالصور فقط» يعرض كل حركة لها صورة حتى لو كانت في منتصف اليوم
+    return (data?.rows || []).filter((r) => (!firstLast || onlyPhotos || FIRST_LAST.has(r.kind)) && (!onlyPhotos || r.photoId) && (!q || [r.code, r.name, r.date, r.kind, r.device].some((v) => v.toLowerCase().includes(q))));
+  }, [data, search, onlyPhotos, firstLast]);
+
+  // الحركات المخفية بعرض «أول وآخر بصمة» (بصمات وسط اليوم) — نُظهر عددها حتى لا يظن المستخدم أنها غير موجودة
+  const hidden = useMemo(() => {
+    if (!firstLast || onlyPhotos) return { all: 0, photos: 0 };
+    const q = search.trim().toLowerCase();
+    const h = (data?.rows || []).filter((r) => !FIRST_LAST.has(r.kind) && (!q || [r.code, r.name, r.date, r.kind, r.device].some((v) => v.toLowerCase().includes(q))));
+    return { all: h.length, photos: h.filter((r) => r.photoId).length };
   }, [data, search, onlyPhotos, firstLast]);
 
   // تجميع حسب الموظف مع سطر الإجمالي
@@ -145,6 +154,14 @@ export function PunchMovementsSection({ companyName = '' }: { companyName?: stri
           <div key={String(k)} className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900"><p className="text-xs opacity-80">{k}</p><p className="text-xl font-extrabold tabular">{v}</p></div>
         ))}
       </div>
+      {hidden.all > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
+          <Camera className="h-4 w-4" />
+          <span>{hidden.photos ? `عرض «أول وآخر بصمة» يُخفي ${hidden.all} حركة في منتصف اليوم، منها ${hidden.photos} بالصور` : `عرض «أول وآخر بصمة» يُخفي ${hidden.all} حركة في منتصف اليوم`}</span>
+          <Button size="sm" variant="outline" className="h-7" onClick={() => setFirstLast(false)}>عرض كل الحركات</Button>
+          {hidden.photos > 0 && <Button size="sm" variant="outline" className="h-7" onClick={() => setOnlyPhotos(true)}><Camera className="h-3.5 w-3.5" /> كل الحركات بالصور</Button>}
+        </div>
+      )}
       {data?.truncated && <p className="text-xs text-amber-700">النتيجة كبيرة — تم عرض أول 20,000 حركة. ضيّق الفترة أو اختر شركة أو موظفًا.</p>}
 
       <Card>
