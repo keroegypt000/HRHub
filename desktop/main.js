@@ -11,6 +11,7 @@ const http = require('http');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { startFront, freePort } = require('./front');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
@@ -26,6 +27,8 @@ const TITLE = `${APP_NAME} — الإصدار ${VERSION}`;
 
 let win = null; let tray = null; let server = null; let quitting = false;
 let config = null;
+// السيرفر الداخلي (127.0.0.1) خلف البوابة الأمامية التي تستقبل HTTP و HTTPS على منفذ البرنامج
+let internalPort = null;
 
 function ensureDirs() { for (const d of [DATA, LOG_DIR, BACKUP_DIR]) fs.mkdirSync(d, { recursive: true }); }
 
@@ -51,8 +54,8 @@ function serverEnv() {
     ...process.env,
     ELECTRON_RUN_AS_NODE: '1',
     NODE_ENV: 'production',
-    PORT: String(config.port),
-    HOSTNAME: '0.0.0.0',
+    PORT: String(internalPort || config.port),
+    HOSTNAME: internalPort ? '127.0.0.1' : '0.0.0.0',
     DATABASE_URL: `file:${DB_FILE.replace(/\\/g, '/')}`,
     APP_SECRET: config.appSecret,
     HRHUB_AUTOPULL_MINUTES: String(config.autoPullMinutes || 0),
@@ -195,6 +198,17 @@ app.whenReady().then(async () => {
   const synced = await syncDatabase();
   if (synced !== true) {
     dialog.showErrorBox(APP_NAME, `تعذر تحديث قاعدة البيانات. البيانات لم تُمس.\n\nالتفاصيل في:\n${path.join(LOG_DIR, 'server.log')}`);
+  }
+  // البوابة الأمامية: أجهزة البصمة الحديثة (SpeedFace وغيرها) ترسل HTTPS على نفس المنفذ
+  if (config.httpsGateway !== false) {
+    try {
+      internalPort = await freePort();
+      await startFront({ port: config.port, targetPort: internalPort, certDir: path.join(DATA, 'tls'), log });
+      log(`gateway on ${config.port} (http + https) -> 127.0.0.1:${internalPort}`);
+    } catch (e) {
+      log(`gateway failed (${e.message}) — server listens directly on ${config.port}`);
+      internalPort = null;
+    }
   }
   startServer();
   const ok = await waitForServer();

@@ -4,15 +4,18 @@
 import { NextRequest } from 'next/server';
 import { db } from '@/lib/db';
 import { handshakeText, takeCommands, saveStamp, saveDeviceUsers } from '@/lib/zk/adms';
-import { ensureEmployeesForPins, recomputeDays } from '@/lib/auto-employees';
 import {
   parseATTLOG, parseUSERINFO,
 } from '@/lib/zk/protocol';
 import { getSettings } from '@/lib/settings';
-import { resolveEmployeeByPin, recomputeDayForEmployees } from '@/lib/attendance';
-import { dateKey } from '@/lib/time';
+import { resolveEmployeeByPin } from '@/lib/attendance';
 import { logAudit } from '@/lib/audit';
-import { parseAttPhoto, parseUserPhotos, savePunchPhoto, saveUserPhotos, linkPendingPhotos } from '@/lib/zk/photos';
+import { parseAttPhoto, parseUserPhotos, savePunchPhoto, saveUserPhotos } from '@/lib/zk/photos';
+import { upsertDeviceAuto, touchDevice } from '@/lib/zk/devices';
+import { ingestPunches } from '@/lib/zk/ingest';
+import {
+  isAccRequest, markAccDevice, accConfigText, parseRtlog, parseAccPhoto, parseAccUsers, parseAccTransactions,
+} from '@/lib/zk/acc';
 
 // rate limit بسيط لكل SN على مسار ADMS (منع الإغراق)
 const admsHits = new Map<string, { count: number; windowStart: number }>();
@@ -33,32 +36,6 @@ function admsRateLimited(sn: string): boolean {
   }
   rec.count++;
   return rec.count > 600; // 600 طلب/دقيقة لكل جهاز — أقصى من أي جهاز حقيقي بكثير
-}
-
-async function touchDevice(sn: string, ip: string): Promise<boolean> {
-  // استعلام واحد بدل اثنين (قراءة + تحديث) — يوفر نصف عمليات الـ touch
-  const res = await db.device.updateMany({
-    where: { sn },
-    data: { lastSeenAt: new Date(), lastIp: ip, status: 'online' },
-  });
-  return res.count > 0;
-}
-
-
-async function upsertDeviceAuto(sn: string, ip: string, pushVersion?: string): Promise<boolean> {
-  const settings = await getSettings();
-  const existing = await db.device.findUnique({ where: { sn } });
-  if (existing) return true;
-  if (!settings.autoAcceptDevices) return false;
-  // قبول تلقائي مع توثيق
-  await db.device.create({
-    data: { sn, name: `جهاز جديد ${sn.slice(-6)}`, status: 'online', lastSeenAt: new Date(), lastIp: ip, pushVersion },
-  });
-  await logAudit({
-    action: 'sync', entity: 'device', entityId: sn,
-    description: `قبول تلقائي لجهاز جديد: ${sn} — وثّقه في صفحة الأجهزة`,
-  });
-  return true;
 }
 
 /** GET: handshake أو keep-alive */
@@ -88,6 +65,11 @@ export async function GET(req: NextRequest) {
     const accepted = await upsertDeviceAuto(sn, ip, params.get('pushver') || undefined);
     if (!accepted) return new Response('SN NOT REGISTERED', { status: 403 });
     kaHandled.set(sn, Date.now());
+    // أجهزة التحكم بالدخول (SpeedFace وغيرها) تنتظر إعدادات بروتوكول acc
+    if (isAccRequest(params)) {
+      await markAccDevice(sn).catch(() => {});
+      return new Response(accConfigText(sn), { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
     return new Response(await handshakeText(sn), {
       status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' },
     });
@@ -123,13 +105,30 @@ export async function POST(req: NextRequest) {
   if (!settings.admsEnabled) return new Response('DISABLED', { status: 503 });
 
   // touch باستعلام واحد بدل اثنين
-  const touched = await db.device.updateMany({
-    where: { sn },
-    data: { lastSeenAt: new Date(), lastIp: ip, status: 'online' },
-  }).catch(() => ({ count: 0 }));
-  if (!touched.count) {
+  const touched = await touchDevice(sn, ip);
+  if (!touched) {
     const accepted = await upsertDeviceAuto(sn, ip);
     if (!accepted) return new Response('SN NOT REGISTERED', { status: 403 });
+  }
+
+  // ===== أجهزة التحكم بالدخول (acc): أحداث فورية + صور + جداول =====
+  if (table === 'options' || table === 'rtstate') return new Response('OK', { status: 200 });
+  if (table === 'rtlog') {
+    await ingestPunches(sn, parseRtlog(await req.text().catch(() => ''))).catch((e) => console.error('[acc rtlog]', e));
+    return new Response('OK', { status: 200 });
+  }
+  if (table === 'tabledata') {
+    const tablename = (params.get('tablename') || '').toLowerCase();
+    const text = await req.text().catch(() => '');
+    if (tablename === 'attphoto') {
+      const photo = parseAccPhoto(text);
+      if (photo) await savePunchPhoto(sn, photo).catch(() => {});
+    } else if (tablename === 'user') {
+      await saveDeviceUsers(sn, parseAccUsers(text)).catch(() => 0);
+    } else if (tablename === 'transaction') {
+      await ingestPunches(sn, parseAccTransactions(text)).catch((e) => console.error('[acc transaction]', e));
+    }
+    return new Response('OK', { status: 200 });
   }
 
   // ===== ATTPHOTO: صورة لحظة البصمة (بيانات ثنائية) =====
@@ -179,60 +178,7 @@ export async function POST(req: NextRequest) {
   await saveStamp(sn, 'ATTLOG', params.get('Stamp')).catch(() => {});
   if (!punches.length) return new Response('OK', { status: 200 });
 
-  let inserted = 0;
-  let duplicates = 0;
-  let unknownPins = new Set<string>();
-  const affectedEmployees: string[] = [];
-
-  for (const p of punches) {
-    const emp = await resolveEmployeeByPin(p.pin);
-    try {
-      await db.attendanceLog.create({
-        data: {
-          sn,
-          pin: p.pin,
-          employeeId: emp?.id || null,
-          punchTime: p.punchTime,
-          status: p.status,
-          verify: p.verify,
-          workCode: p.workCode || null,
-          source: 'adms',
-        },
-      });
-      inserted++;
-      if (emp) {
-        if (!affectedEmployees.includes(emp.id)) affectedEmployees.push(emp.id);
-      } else {
-        unknownPins.add(p.pin);
-      }
-    } catch {
-      // قيد فريد (sn,pin,punchTime,status) يمنع التكرار مهما أرسل الجهاز (قاعدة 3)
-      duplicates++;
-    }
-  }
-
-  // صور وصلت قبل سجلاتها
-  if (inserted > 0) await linkPendingPhotos(sn, punches).catch(() => {});
-
-  // الأرقام غير المسجلة تُضاف موظفين تلقائيًا (بيانات ناقصة) وتُربط بصماتها وتُحسب
-  if (unknownPins.size) await ensureEmployeesForPins(unknownPins, sn).catch((e) => console.error('[auto-employees]', e));
-
-  // إعادة حساب كل الأيام التي وصلت فيها بصمات (وليس اليوم فقط)
-  const pairs = new Map<string, Set<string>>();
-  for (const p of punches) {
-    const emp = await resolveEmployeeByPin(p.pin);
-    if (!emp || unknownPins.has(p.pin)) continue;
-    if (!pairs.has(emp.id)) pairs.set(emp.id, new Set());
-    pairs.get(emp.id)!.add(dateKey(p.punchTime));
-  }
-  await recomputeDays(pairs).catch(() => {});
-
-  if (inserted > 0) {
-    await logAudit({
-      action: 'sync', entity: 'device', entityId: sn,
-      description: `استقبال ${inserted} سجلة من الجهاز ${sn} (${duplicates} مكررة متجاهلة، ${unknownPins.size} pin غير معروف)`,
-    });
-  }
+  await ingestPunches(sn, punches);
 
   return new Response('OK', { status: 200 });
 }
