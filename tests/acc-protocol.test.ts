@@ -68,3 +68,14 @@ describe('acc protocol', () => {
     expect(r).toEqual({ model: 'SpeedFace-V5L', ip: '192.168.1.227', firmware: 'ZAM230-NF50VA-Ver1.3.9' });
   });
 });
+
+describe('acc stored photos', () => {
+  it('querydata ATTPHOTO body (one photo, trailing newline)', async () => {
+    const { parseAccPhoto, accFetchAllCommands } = await import('@/lib/zk/acc');
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500, 3)]);
+    const ph = parseAccPhoto(`pin=20261130124920-100100.jpg\tsn=AJE1262000388\tsize=${jpeg.length}\tphoto=${jpeg.toString('base64')}\n`);
+    expect(ph?.pin).toBe('100100');
+    expect(ph?.data.equals(jpeg)).toBe(true);
+    expect(accFetchAllCommands().some((c) => c.includes('tablename=ATTPHOTO'))).toBe(true);
+  });
+});

@@ -5,7 +5,8 @@ import { getSettings } from '@/lib/settings';
 import { saveDeviceUsers } from '@/lib/zk/adms';
 import { touchDevice, clientIp } from '@/lib/zk/devices';
 import { ingestPunches } from '@/lib/zk/ingest';
-import { parseAccUsers, parseAccTransactions } from '@/lib/zk/acc';
+import { parseAccUsers, parseAccTransactions, parseAccPhoto } from '@/lib/zk/acc';
+import { savePunchPhoto, PUNCH_PHOTO_DAYS } from '@/lib/zk/photos';
 import { logAudit } from '@/lib/audit';
 import { saveUserRecords, parseAccUserRecords } from '@/lib/zk/user-records';
 
@@ -26,6 +27,12 @@ export async function POST(req: NextRequest) {
     await saveDeviceUsers(sn, users).catch(() => 0);
     await saveUserRecords(sn, parseAccUserRecords(body)).catch(() => 0);
     await logAudit({ action: 'sync', entity: 'device', entityId: sn, description: `مزامنة ${users.length} مستخدم من الجهاز ${sn}` }).catch(() => {});
+  } else if (tablename.toLowerCase() === 'attphoto') {
+    // صور البصمة المحفوظة على الجهاز (صورة في كل طلب) — نتجاهل الأقدم من مدة الاحتفاظ
+    const photo = parseAccPhoto(body);
+    if (photo && Date.now() - photo.punchTime.getTime() < PUNCH_PHOTO_DAYS * 24 * 3600_000) {
+      await savePunchPhoto(sn, photo).catch((e) => console.error('[acc photo]', e));
+    }
   } else if (tablename.toLowerCase() === 'transaction') {
     await ingestPunches(sn, parseAccTransactions(body)).catch((e) => console.error('[acc querydata]', e));
   }

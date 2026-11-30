@@ -52,6 +52,8 @@ export function accFetchAllCommands(): string[] {
   return [
     'DATA QUERY tablename=user,fielddesc=*,filter=*',
     'DATA QUERY tablename=transaction,fielddesc=*,filter=*',
+    // صور لحظة البصمة المحفوظة على الجهاز — تصل صورة واحدة في كل طلب على /iclock/querydata
+    'DATA QUERY tablename=ATTPHOTO,fielddesc=*,filter=*',
   ];
 }
 
