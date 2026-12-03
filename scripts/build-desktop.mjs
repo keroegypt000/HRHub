@@ -10,6 +10,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { toMssql } from './mssql-schema.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STAGE = path.join(os.tmpdir(), 'hbd');
@@ -41,9 +42,13 @@ try {
 const schema = fs.readFileSync(path.join(ROOT, 'prisma', 'schema.prisma'), 'utf8').replace(/^\uFEFF/, '')
   .replace('provider = "postgresql"', 'provider = "sqlite"');
 fs.writeFileSync(path.join(STAGE, 'prisma', 'schema.prisma'), schema);
+// نسخة Microsoft SQL Server (اختيارية عند التشغيل الأول) — عميل منفصل في .prisma/client-mssql
+const schemaMssql = toMssql(fs.readFileSync(path.join(ROOT, 'prisma', 'schema.prisma'), 'utf8'));
+fs.writeFileSync(path.join(STAGE, 'prisma', 'schema-mssql.prisma'), schemaMssql);
 
 step('2) بناء النظام');
 run('npx prisma generate', STAGE);
+run('npx prisma generate --schema prisma/schema-mssql.prisma', STAGE);
 run('npx next build --webpack', STAGE);
 
 step('3) تجميع desktop/app');
@@ -55,10 +60,17 @@ if (fs.existsSync(path.join(STAGE, 'public'))) fs.cpSync(path.join(STAGE, 'publi
 for (const f of fs.readdirSync(SERVER)) if (f.startsWith('.env')) fs.rmSync(path.join(SERVER, f), { force: true });
 fs.mkdirSync(path.join(APP, 'prisma'), { recursive: true });
 fs.writeFileSync(path.join(APP, 'prisma', 'schema.prisma'), schema);
+fs.writeFileSync(path.join(APP, 'prisma', 'schema-mssql.prisma'), schemaMssql);
 // محرك SQLite لويندوز لازم يكون موجود داخل السيرفر
 const engines = fs.readdirSync(path.join(SERVER, 'node_modules', '.prisma', 'client')).filter((f) => f.includes('query_engine'));
 if (!engines.some((f) => f.includes('windows'))) throw new Error('محرك Prisma لويندوز غير موجود في مخرجات السيرفر');
 console.log('  محرك Prisma:', engines.join(', '));
+// عميل SQL Server بجانب عميل SQLite، و @prisma/client يختار بينهما وقت التشغيل (HRHUB_DB=mssql)
+const MSSQL_CLIENT = path.join(SERVER, 'node_modules', '.prisma', 'client-mssql');
+fs.cpSync(path.join(STAGE, 'node_modules', '.prisma', 'client-mssql'), MSSQL_CLIENT, { recursive: true, filter: (src) => !src.endsWith('.d.ts') });
+if (!fs.readdirSync(MSSQL_CLIENT).some((f) => f.includes('query_engine') && f.includes('windows'))) throw new Error('محرك Prisma (SQL Server) غير موجود');
+fs.writeFileSync(path.join(SERVER, 'node_modules', '@prisma', 'client', 'default.js'),
+  "module.exports = {\n  ...require(process.env.HRHUB_DB === 'mssql' ? '.prisma/client-mssql/default' : '.prisma/client/default'),\n}\n");
 
 const CLI = path.join(APP, 'prisma-cli');
 fs.mkdirSync(CLI, { recursive: true });

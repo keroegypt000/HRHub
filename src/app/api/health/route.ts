@@ -40,7 +40,9 @@ export async function GET(req: NextRequest) {
         ? 'postgresql-direct'
         : url.startsWith('file:')
           ? 'sqlite'
-          : 'unknown';
+          : url.startsWith('sqlserver:')
+            ? 'sqlserver'
+            : 'unknown';
 
     const models: [string, () => Promise<number>][] = [
       ['User', () => db.user.count()],

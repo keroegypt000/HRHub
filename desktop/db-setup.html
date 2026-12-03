@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>ADAMAS — قاعدة البيانات</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;font-family:"Segoe UI",Tahoma,sans-serif;background:#f0faf6;color:#134e4a;font-size:14px}
+  .wrap{max-width:640px;margin:0 auto;padding:22px 22px 28px}
+  h1{font-size:20px;margin:0 0 4px;display:flex;align-items:center;gap:10px}
+  .logo{width:34px;height:34px;border-radius:9px;background:#059669;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:900}
+  .sub{color:#4b7a6f;margin:0 0 16px}
+  .opt{display:flex;gap:10px;align-items:flex-start;background:#fff;border:2px solid #d1fae5;border-radius:12px;padding:12px 14px;margin-bottom:10px;cursor:pointer}
+  .opt.on{border-color:#059669;box-shadow:0 0 0 3px #05966922}
+  .opt input{margin-top:4px;accent-color:#059669}
+  .opt b{display:block;font-size:15px}
+  .opt span{color:#4b7a6f;font-size:13px}
+  .form{background:#fff;border:1px solid #d1fae5;border-radius:12px;padding:14px;margin:4px 0 12px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+  label{display:block;font-size:12.5px;color:#4b7a6f;margin-bottom:4px}
+  input[type=text],input[type=password],input[type=number],select{width:100%;padding:8px 10px;border:1px solid #cfe9df;border-radius:8px;font:inherit;background:#fbfffd;direction:ltr;text-align:left}
+  select{direction:rtl;text-align:right}
+  .full{grid-column:1/-1}
+  .hint{font-size:12px;color:#6b8f86;margin-top:3px}
+  .check{display:flex;gap:8px;align-items:center;font-size:13px;margin-top:10px}
+  .check input{accent-color:#059669}
+  .btns{display:flex;gap:8px;justify-content:flex-start;margin-top:6px;flex-wrap:wrap}
+  button{font:inherit;border-radius:9px;padding:9px 16px;border:1px solid #059669;background:#fff;color:#047857;cursor:pointer;font-weight:600}
+  button.primary{background:#059669;color:#fff}
+  button:disabled{opacity:.55;cursor:default}
+  #msg{margin-top:12px;padding:10px 12px;border-radius:9px;display:none;white-space:pre-wrap;line-height:1.6}
+  #msg.ok{display:block;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}
+  #msg.err{display:block;background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
+  #msg.info{display:block;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a}
+  details{margin-top:14px;background:#fff;border:1px solid #d1fae5;border-radius:10px;padding:8px 12px}
+  summary{cursor:pointer;font-weight:600}
+  details ol{margin:8px 0 2px;padding-inline-start:20px;line-height:1.8;font-size:13px}
+  code{background:#f1f5f9;padding:1px 5px;border-radius:4px;direction:ltr;display:inline-block}
+</style></head>
+<body><div class="wrap">
+  <h1><span class="logo">A</span> اختيار قاعدة البيانات</h1>
+  <p class="sub">اختر أين يحفظ ADAMAS بيانات الموظفين والحضور والرواتب. يمكنك تغيير الاختيار لاحقًا من أيقونة البرنامج بجوار الساعة ← «قاعدة البيانات».</p>
+
+  <label class="opt" id="o-sqlite"><input type="radio" name="t" value="sqlite"><div><b>قاعدة البيانات الافتراضية (موصى بها)</b><span>مدمجة داخل البرنامج، لا تحتاج أي إعداد، مع نسخة احتياطية تلقائية يوميًا.</span></div></label>
+  <label class="opt" id="o-mssql"><input type="radio" name="t" value="mssql"><div><b>Microsoft SQL Server</b><span>لو عندك SQL Server متسطب على هذا الجهاز أو على سيرفر في الشبكة.</span></div></label>
+
+  <div class="form" id="f" hidden>
+    <div class="grid">
+      <div><label>اسم السيرفر</label><input type="text" id="server" placeholder="localhost"><div class="hint">localhost لو على نفس الجهاز، أو اسم/IP جهاز السيرفر</div></div>
+      <div><label>اسم الـ Instance (اختياري)</label><input type="text" id="instance" placeholder="SQLEXPRESS"><div class="hint">مثل SQLEXPRESS — اتركه فارغًا لو الافتراضي</div></div>
+      <div><label>المنفذ (Port)</label><input type="number" id="port" placeholder="1433"><div class="hint">يُستخدم فقط لو الـ Instance فارغ</div></div>
+      <div><label>اسم قاعدة البيانات</label><input type="text" id="database" placeholder="ADAMAS"><div class="hint">لو غير موجودة يُنشئها البرنامج</div></div>
+      <div class="full"><label>طريقة الدخول</label>
+        <select id="auth"><option value="sql">حساب SQL Server (اسم مستخدم وكلمة سر)</option><option value="windows">حساب ويندوز (Windows Authentication)</option></select></div>
+      <div class="sqlauth"><label>اسم المستخدم</label><input type="text" id="user" placeholder="sa"></div>
+      <div class="sqlauth"><label>كلمة السر</label><input type="password" id="password" placeholder="••••••"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="encrypt" checked> تشفير الاتصال (يُفضّل تركه مفعّلًا)</label>
+    <label class="check" id="migrateRow" hidden><input type="checkbox" id="migrate" checked> انقل بياناتي الحالية من القاعدة الافتراضية إلى SQL Server</label>
+  </div>
+
+  <div class="btns">
+    <button class="primary" id="save">حفظ وتشغيل</button>
+    <button id="test" hidden>اختبار الاتصال</button>
+    <button id="cancel" hidden>إلغاء</button>
+  </div>
+  <div id="msg"></div>
+
+  <details id="help" hidden><summary>خطوات تجهيز SQL Server للربط</summary>
+    <ol>
+      <li>افتح <b>SQL Server Configuration Manager</b> ← SQL Server Network Configuration ← Protocols ← فعّل <b>TCP/IP</b> ثم أعد تشغيل خدمة SQL Server.</li>
+      <li>لو تستخدم Instance مسمّى (مثل SQLEXPRESS): شغّل خدمة <b>SQL Server Browser</b>.</li>
+      <li>من <b>SSMS</b>: خصائص السيرفر ← Security ← اختر <b>SQL Server and Windows Authentication mode</b> ثم أعد تشغيل الخدمة.</li>
+      <li>أنشئ مستخدمًا (Security ← Logins ← New Login) بكلمة سر، وأعطه صلاحية <b>dbcreator</b> (أو أنشئ قاعدة ADAMAS بنفسك واجعله <b>db_owner</b> عليها).</li>
+      <li>لو السيرفر على جهاز آخر: اسمح بالمنفذ <code>1433</code> (و <code>UDP 1434</code> للـ Instance المسمّى) في جدار الحماية على جهاز السيرفر.</li>
+      <li>اكتب البيانات هنا ← «اختبار الاتصال» ← «حفظ وتشغيل».</li>
+    </ol>
+  </details>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let state = { hasLocalData: false, current: 'sqlite', firstRun: true };
+function type() { const r = document.querySelector('input[name=t]:checked'); return r ? r.value : 'sqlite'; }
+function refresh() {
+  const t = type();
+  $('o-sqlite').classList.toggle('on', t === 'sqlite');
+  $('o-mssql').classList.toggle('on', t === 'mssql');
+  $('f').hidden = t !== 'mssql'; $('test').hidden = t !== 'mssql'; $('help').hidden = t !== 'mssql';
+  const win = $('auth').value === 'windows';
+  document.querySelectorAll('.sqlauth').forEach((e) => (e.style.display = win ? 'none' : ''));
+  $('port').disabled = !!$('instance').value.trim();
+  $('migrateRow').hidden = !(t === 'mssql' && state.hasLocalData && state.current !== 'mssql');
+}
+function data() {
+  return {
+    type: type(), server: $('server').value.trim() || 'localhost', instance: $('instance').value.trim(),
+    port: Number($('port').value) || 1433, database: $('database').value.trim() || 'ADAMAS',
+    auth: $('auth').value, user: $('user').value.trim(), password: $('password').value,
+    encrypt: $('encrypt').checked, migrate: !$('migrateRow').hidden && $('migrate').checked,
+  };
+}
+function show(kind, text) { const m = $('msg'); m.className = kind; m.textContent = text; }
+function busy(b) { for (const id of ['save', 'test', 'cancel']) $(id).disabled = b; }
+document.querySelectorAll('input[name=t]').forEach((r) => r.addEventListener('change', refresh));
+['auth', 'instance'].forEach((id) => $(id).addEventListener('input', refresh));
+$('test').onclick = async () => { busy(true); show('info', 'جارٍ اختبار الاتصال...'); const r = await window.adamasDb.test(data()); show(r.ok ? 'ok' : 'err', r.message); busy(false); };
+$('save').onclick = async () => {
+  busy(true); show('info', type() === 'mssql' ? 'جارٍ الاتصال وتجهيز الجداول...' : 'جارٍ الحفظ...');
+  const r = await window.adamasDb.save(data());
+  if (!r.ok) { show('err', r.message); busy(false); return; }
+  show('ok', r.message || 'تم الحفظ');
+};
+$('cancel').onclick = () => window.adamasDb.cancel();
+window.adamasDb.onProgress((p) => show('info', p));
+window.adamasDb.current().then((c) => {
+  state = c;
+  const d = c.database || {};
+  document.querySelector(`input[name=t][value=${d.type === 'mssql' ? 'mssql' : 'sqlite'}]`).checked = true;
+  $('server').value = d.server || 'localhost'; $('instance').value = d.instance || ''; $('port').value = d.port || 1433;
+  $('database').value = d.database || 'ADAMAS'; $('auth').value = d.auth || 'sql'; $('user').value = d.user || '';
+  $('encrypt').checked = d.encrypt !== false; $('cancel').hidden = c.firstRun;
+  if (c.error) show('err', c.error);
+  refresh();
+});
+</script>
+</body></html>

@@ -1,7 +1,7 @@
 {
   "name": "hrhub-desktop",
   "productName": "HRHub",
-  "version": "1.0.31",
+  "version": "1.0.32",
   "description": "ADAMAS — HR, attendance and payroll",
   "author": "HRHub",
   "main": "main.js",
@@ -24,6 +24,9 @@
     "files": [
       "main.js",
       "front.js",
+      "db.js",
+      "db-setup.html",
+      "db-setup-preload.js",
       "splash.html",
       "icon.png"
     ],
