@@ -182,15 +182,30 @@ export function ReportsSection({ companyName = '' }: { companyName?: string }) {
   /** هوية الشركة للطباعة (من الإعدادات) */
   const brand = () => { const b = getBranding(); return companyName && (!b.companyName || b.companyName === 'الشركة') ? { ...b, companyName } : b; };
 
-  const exportReport = () => {
-    const lines: Cell[][] = [[reportLabel], [filtersText], [], headers, ...display.map((d) => d.row), ...(totals ? [totals] : [])];
-    if (kpis.length) lines.push([], ['الملخص'], ...kpis.map((k) => [k.label, k.value]));
-    const csv = lines.map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `hrhub-${type}-${from}-${to}.csv`;
-    a.click();
+  /** تصدير Excel حقيقي (.xlsx) — صور البصمة تتحط جوه الخلايا بدل كلمة «صورة» */
+  const [exporting, setExporting] = useState(false);
+  const exportReport = async () => {
+    setExporting(true);
+    try {
+      const { buildReportXlsx } = await import('@/lib/report-xlsx');
+      const buf = await buildReportXlsx({
+        title: String(reportLabel), filters: String(filtersText), headers: headers.map(String),
+        rows: display.map((d) => d.row as Cell[]), totals: totals || null,
+        kpis: kpis.map((k) => ({ label: String(k.label), value: k.value as Cell })),
+        fetchImage: async (id) => {
+          const r = await fetch(`/api/files/${id}`, { credentials: 'same-origin' });
+          return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+        },
+      });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = `hrhub-${type}-${from}-${to}.xlsx`;
+      a.click();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذر تصدير الملف');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const printReport = () => {
@@ -283,7 +298,7 @@ export function ReportsSection({ companyName = '' }: { companyName?: string }) {
         subtitle="اختر التقرير، حدد الفلاتر، وراجع الملخص والإجماليات قبل الطباعة أو التصدير"
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={exportReport} disabled={!rows.length}><Download className="h-4 w-4" /> تصدير Excel (CSV)</Button>
+            <Button variant="outline" size="sm" onClick={exportReport} disabled={!rows.length || exporting}><Download className={`h-4 w-4 ${exporting ? 'animate-pulse' : ''}`} /> {exporting ? 'جارٍ التصدير...' : 'تصدير Excel'}</Button>
             {type === 'time-card' ? (
               <>
                 <Button variant="outline" size="sm" onClick={() => printTimeCards(false)} disabled={employeeId === 'all'}><Printer className="h-4 w-4" /> طباعة كارت الموظف</Button>

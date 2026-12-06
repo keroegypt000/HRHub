@@ -103,6 +103,30 @@ export async function saveDeviceUsers(sn: string, users: { pin: string; name: st
   const value = JSON.stringify(map);
   await db.setting.upsert({ where: { key: usersKey(sn) }, update: { value }, create: { key: usersKey(sn), value } });
   let renamed = 0;
+  // بعد ضغط «سحب من البصمة»: رد الجهاز يتطبق كامل (ربط بالرقم بدون أصفار + الأسماء المعدلة + الموظفين الجدد)
+  const dp = await import('@/lib/device-pull');
+  const req = await dp.importRequestedRecently(sn);
+  if (req) {
+    try {
+      const { samePin: same } = await import('@/lib/pin-match');
+      const dev = await db.device.findFirst({ where: { sn }, select: { name: true } });
+      const list = req.pins ? valid.filter((u) => req.pins!.some((p) => same(p, u.pin) || p === u.pin)) : valid;
+      const r = await dp.applyDeviceUsers(dev?.name || sn, list, true);
+      if (r.toLink.length) {
+        const { linkPunchesToEmployees } = await import('@/lib/link-punches');
+        await linkPunchesToEmployees(r.toLink);
+      }
+      if (r.created || r.renamedList.length) {
+        const { logAudit } = await import('@/lib/audit');
+        await logAudit({
+          action: 'sync', entity: 'device', entityId: sn,
+          description: `سحب من البصمة ${dev?.name || sn}: ${r.created} موظف جديد، ${r.renamedList.length} اسم اتعدل`
+            + (r.renamedList.length ? ` — ${r.renamedList.slice(0, 20).map((x) => `${x.code}: ${x.from || '—'} ← ${x.to}`).join('، ')}` : ''),
+        }).catch(() => {});
+      }
+      return r.renamedList.length;
+    } catch (e) { console.warn('[device users]', e); }
+  }
   const { pinVariants, samePin } = await import('@/lib/pin-match');
   for (const u of valid) {
     // «5» على الجهاز = «005» في البرنامج — نستبدل الاسم المؤقت «موظف 5» / «موظف 005» فقط

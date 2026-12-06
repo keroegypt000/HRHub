@@ -1,7 +1,7 @@
 // lib/device-pull.ts — سحب البصمات من جهاز على الشبكة المحلية (ZKTeco 4370 أو ACTAtek REST/SOAP)
 // يستخدمه زر «سحب الآن» في صفحة الأجهزة + السحب التلقائي في النسخة المكتبية
 import { db } from '@/lib/db';
-import { getDeviceUsers, queueCommands, saveDeviceUsers } from '@/lib/zk/adms';
+import { getDeviceUsers, saveDeviceUsers } from '@/lib/zk/adms';
 import { ensureEmployeesForPins } from '@/lib/auto-employees';
 import { logAudit } from '@/lib/audit';
 import { pullFromLocalDevice, getLocalDeviceUsers, getLocalDeviceInfo, LocalDeviceError } from '@/lib/zk/local';
@@ -153,6 +153,55 @@ export async function pullAllLocalDevices(): Promise<void> {
   }
 }
 
+/** طلب «سحب من البصمة» لجهاز يرسل للبرنامج: الرد يصل لاحقًا فنتذكر الطلب 15 دقيقة */
+const importReqKey = (sn: string) => `adms:importreq:${sn}`;
+async function markImportRequested(sn: string, pins: string[] | null) {
+  const value = JSON.stringify({ at: new Date().toISOString(), pins });
+  await db.setting.upsert({ where: { key: importReqKey(sn) }, update: { value }, create: { key: importReqKey(sn), value } }).catch(() => {});
+}
+/** طلب سحب حديث؟ يرجع أرقام الموظفين المختارين (null = الكل) أو false */
+export async function importRequestedRecently(sn: string): Promise<{ pins: string[] | null } | false> {
+  const row = await db.setting.findUnique({ where: { key: importReqKey(sn) } }).catch(() => null);
+  if (!row?.value) return false;
+  let at = row.value; let pins: string[] | null = null;
+  try { const p = JSON.parse(row.value); at = p.at; pins = Array.isArray(p.pins) ? p.pins : null; } catch { /* صيغة قديمة: تاريخ فقط */ }
+  return Date.now() - new Date(at).getTime() < 15 * 60_000 ? { pins } : false;
+}
+
+/**
+ * تطبيق مستخدمي الجهاز على الموظفين: «5» على الجهاز = «005» في البرنامج،
+ * الاسم المعدل على الجهاز ينزل على البرنامج، ورقم الجهاز يُحفظ لو فاضي.
+ * create=true: الرقم غير الموجود في البرنامج يُضاف موظفًا جديدًا.
+ */
+export async function applyDeviceUsers(deviceName: string, users: { pin: string; name: string }[], create: boolean) {
+  const { matchEmployeeByPin, nameFromDevice, IMPORT_NOTE } = await import('@/lib/pin-match');
+  let created = 0; let existing = 0;
+  const createdList: { code: string; name: string }[] = [];
+  const renamedList: { code: string; from: string; to: string }[] = [];
+  const ambiguous: string[] = [];
+  const toLink: string[] = [];
+  for (const { pin, name: rawName } of users) {
+    if (!pin) continue;
+    const found = await matchEmployeeByPin(pin);
+    if (found === 'ambiguous') { ambiguous.push(pin); continue; }
+    if (found) {
+      existing++; toLink.push(found.id);
+      const emp = await db.employee.findUnique({ where: { id: found.id }, select: { code: true, name: true, nameEn: true, pin: true } });
+      if (!emp) continue;
+      const patch = nameFromDevice(emp, rawName, pin);
+      const data = { ...(patch || {}), ...(emp.pin ? {} : { pin }) };
+      if (Object.keys(data).length) await db.employee.update({ where: { id: found.id }, data });
+      if (patch) renamedList.push({ code: emp.code, from: patch.name ? emp.name : (emp.nameEn || ''), to: (patch.name || patch.nameEn)! });
+      continue;
+    }
+    if (!create) continue;
+    const name = rawName || `موظف ${pin}`;
+    const emp = await db.employee.create({ data: { code: pin, pin, name, status: 'active', basicSalary: 0, notes: `${IMPORT_NOTE} ${deviceName}` } });
+    created++; toLink.push(emp.id); createdList.push({ code: pin, name });
+  }
+  return { created, existing, createdList, renamedList, ambiguous, toLink };
+}
+
 export interface ImportUsersResult {
   onDevice: number; created: number; existing: number; linkedPunches: number; renamed: number;
   createdList: { code: string; name: string }[]; renamedList: { code: string; from: string; to: string }[];
@@ -163,9 +212,15 @@ export interface ImportUsersResult {
  * استيراد الموظفين المسجلين على جهاز البصمة: كل رقم غير موجود في النظام يُضاف موظفًا جديدًا
  * (الرقم الوظيفي = رقم الجهاز)، ثم تُربط كل بصماته السابقة. الموجودون لا يُعدَّلون.
  */
-export async function importDeviceUsers(deviceId: string, userId?: string | null): Promise<ImportUsersResult> {
+export async function importDeviceUsers(deviceId: string, userId?: string | null, employeeIds?: string[]): Promise<ImportUsersResult> {
   const device = await db.device.findUnique({ where: { id: deviceId } });
   if (!device) throw new DevicePullError('الجهاز غير موجود');
+  // موظفين مختارين فقط: أرقامهم (رقم البصمة أو الرقم الوظيفي)
+  const { samePin } = await import('@/lib/pin-match');
+  const onlyPins = employeeIds?.length
+    ? (await db.employee.findMany({ where: { id: { in: employeeIds } }, select: { pin: true, code: true } })).flatMap((e) => [e.pin, e.code].filter(Boolean) as string[])
+    : null;
+  const wanted = (pin: string) => !onlyPins || onlyPins.some((p) => samePin(p, pin) || p === pin);
 
   let users: { pin: string; name: string }[];
   if (device.mode === 'push' && device.vendor !== 'actatek') {
@@ -175,7 +230,11 @@ export async function importDeviceUsers(deviceId: string, userId?: string | null
     const all = new Set([...Object.keys(names), ...pins.map((p) => p.pin)]);
     users = [...all].map((pin) => ({ pin, name: names[pin] || '' }));
     // اطلب الأسماء من الجهاز (تُحدَّث تلقائيًا عند وصولها)
-    await queueCommands(device.sn, ['DATA QUERY USERINFO']).catch(() => {});
+    // أجهزة الدخول (SpeedFace وغيرها) لها أمر مختلف لقراءة المستخدمين
+    const { requestUserList } = await import('@/lib/zk/user-records');
+    await requestUserList(device.sn).catch(() => {});
+    // الرد يوصل بعد ثواني: أسماء الجهاز وقتها تتطبق على الموظفين بنفس الطريقة (لمدة 15 دقيقة)
+    await markImportRequested(device.sn, onlyPins);
   } else try {
     if (!device.ipAddress) throw new DevicePullError('لم يُسجَّل عنوان IP للجهاز — عدّل الجهاز وأدخل IP الشبكة الخاص به');
     if (device.vendor === 'actatek') {
@@ -193,33 +252,8 @@ export async function importDeviceUsers(deviceId: string, userId?: string | null
   }
 
   const unique = new Map<string, string>();
-  for (const u of users) if (u.pin && !unique.has(u.pin)) unique.set(u.pin, u.name);
-
-  const { matchEmployeeByPin, nameFromDevice, IMPORT_NOTE } = await import('@/lib/pin-match');
-  let created = 0; let existing = 0;
-  const createdList: { code: string; name: string }[] = [];
-  const renamedList: { code: string; from: string; to: string }[] = [];
-  const ambiguous: string[] = [];
-  const toLink: string[] = [];
-  for (const [pin, rawName] of unique) {
-    // «5» على الجهاز = الموظف «005» في البرنامج (نفس الرقم بدون الأصفار)
-    const found = await matchEmployeeByPin(pin);
-    if (found === 'ambiguous') { ambiguous.push(pin); continue; }
-    if (found) {
-      existing++; toLink.push(found.id);
-      const emp = await db.employee.findUnique({ where: { id: found.id }, select: { code: true, name: true, nameEn: true, pin: true } });
-      if (!emp) continue;
-      // الاسم اللي اتعدل على الجهاز ينزل على البرنامج + رقم الجهاز يُحفظ لو فاضي
-      const patch = nameFromDevice(emp, rawName, pin);
-      const data = { ...(patch || {}), ...(emp.pin ? {} : { pin }) };
-      if (Object.keys(data).length) await db.employee.update({ where: { id: found.id }, data });
-      if (patch) renamedList.push({ code: emp.code, from: patch.name ? emp.name : (emp.nameEn || ''), to: (patch.name || patch.nameEn)! });
-      continue;
-    }
-    const name = rawName || `موظف ${pin}`;
-    const emp = await db.employee.create({ data: { code: pin, pin, name, status: 'active', basicSalary: 0, notes: `${IMPORT_NOTE} ${device.name}` } });
-    created++; toLink.push(emp.id); createdList.push({ code: pin, name });
-  }
+  for (const u of users) if (u.pin && !unique.has(u.pin) && wanted(u.pin)) unique.set(u.pin, u.name);
+  const { created, existing, createdList, renamedList, ambiguous, toLink } = await applyDeviceUsers(device.name, [...unique].map(([pin, name]) => ({ pin, name })), true);
   const linkedPunches = await linkPunchesToEmployees(toLink);
 
   await logAudit({

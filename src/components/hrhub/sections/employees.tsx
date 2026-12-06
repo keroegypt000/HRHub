@@ -12,7 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { Eye, X } from 'lucide-react';
+import { Eye, X, Fingerprint } from 'lucide-react';
+import { DeviceSyncDialog } from '@/components/hrhub/device-sync-dialog';
 import { EmployeePage } from '@/components/hrhub/employee/employee-page';
 import { WEEKLY_OFF_OPTIONS } from '@/lib/workweek';
 import { EOS_BASIS_OPTIONS } from '@/lib/indemnity';
@@ -48,6 +49,8 @@ const ALL = 'all';
 
 export function EmployeesSection({ canWrite, companyName }: { canWrite: boolean; companyName: string }) {
   const [profile, setProfile] = useState<EmployeeRow | null>(null);
+  /** مزامنة البصمة: null = مقفول، 'all' = كل الموظفين، أو موظف واحد */
+  const [syncFor, setSyncFor] = useState<EmployeeRow | 'all' | null>(null);
   const [filters, setFilters] = useState({ department: ALL, position: ALL, status: 'active', nationality: '', company: ALL, location: ALL, incomplete: false });
   type Opt = { value: string; label: string };
   const [lists, setLists] = useState<{ departments: Opt[]; positions: Opt[]; companies: Opt[]; locations: Opt[] }>({ departments: [], positions: [], companies: [], locations: [] });
@@ -95,9 +98,16 @@ export function EmployeesSection({ canWrite, companyName }: { canWrite: boolean;
     {
       key: 'view', header: '',
       render: (r) => (
-        <Button variant="ghost" size="sm" className="text-emerald-700" onClick={() => setProfile(r)}>
-          <Eye className="h-4 w-4" /> كل التفاصيل
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="sm" className="text-emerald-700" onClick={() => setProfile(r)}>
+            <Eye className="h-4 w-4" /> كل التفاصيل
+          </Button>
+          {canWrite && (
+            <Button variant="ghost" size="sm" className="text-indigo-700" title="مزامنة الموظف مع البصمة" onClick={() => setSyncFor(r)}>
+              <Fingerprint className="h-4 w-4" /> البصمة
+            </Button>
+          )}
+        </div>
       ),
     },
   ];
@@ -133,6 +143,8 @@ export function EmployeesSection({ canWrite, companyName }: { canWrite: boolean;
 
   return (
     <>
+      <DeviceSyncDialog open={!!syncFor} onOpenChange={(o) => !o && setSyncFor(null)}
+        employee={syncFor && syncFor !== 'all' ? { id: syncFor.id, name: syncFor.name, code: syncFor.code } : null} />
       <CrudPanel<EmployeeRow>
         entityPath="/api/employees"
         entityLabel="موظف"
@@ -142,6 +154,11 @@ export function EmployeesSection({ canWrite, companyName }: { canWrite: boolean;
         searchPlaceholder="بحث بالاسم أو الرقم الوظيفي أو الرقم المدني أو الهاتف..."
         filtersBar={filtersBar}
         filterRows={filterRows}
+        extraActions={canWrite ? (
+          <Button variant="outline" size="sm" className="text-indigo-700" onClick={() => setSyncFor('all')}>
+            <Fingerprint className="h-4 w-4" /> سحب / رفع البصمة
+          </Button>
+        ) : undefined}
         onRowClick={setProfile}
         columns={columns}
         fields={[

@@ -113,7 +113,7 @@ window.adamasDb.onProgress((p) => show('info', p));
 window.adamasDb.current().then((c) => {
   state = c;
   const d = c.database || {};
-  document.querySelector(`input[name=t][value=${d.type === 'mssql' ? 'mssql' : 'sqlite'}]`).checked = true;
+  document.querySelector(`input[name=t][value=${d.type === 'mssql' || c.preferred === 'mssql' ? 'mssql' : 'sqlite'}]`).checked = true;
   $('server').value = d.server || 'localhost'; $('instance').value = d.instance || ''; $('port').value = d.port || 1433;
   $('database').value = d.database || 'ADAMAS'; $('auth').value = d.auth || 'sql'; $('user').value = d.user || '';
   $('encrypt').checked = d.encrypt !== false; $('cancel').hidden = c.firstRun;

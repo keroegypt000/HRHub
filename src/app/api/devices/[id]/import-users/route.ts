@@ -8,7 +8,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const user = await requireWrite(req, 'employees');
     const { id } = await ctx.params;
     try {
-      return ok(await importDeviceUsers(id, user.id));
+      const body = await req.json().catch(() => ({} as { employeeIds?: string[] }));
+      return ok(await importDeviceUsers(id, user.id, Array.isArray(body.employeeIds) ? body.employeeIds : undefined));
     } catch (e) {
       if (e instanceof DevicePullError) return fail(502, e.message);
       throw e;

@@ -16,14 +16,72 @@ export async function getUserRecords(sn: string): Promise<Record<string, Rec>> {
 }
 
 /** حفظ سجلات المستخدمين كما وصلت من الجهاز (المفاتيح بأحرف صغيرة) */
-export async function saveUserRecords(sn: string, records: Rec[]): Promise<number> {
+export async function saveUserRecords(sn: string, records: Rec[], fromDevice = true): Promise<number> {
   const valid = records.filter((r) => r.pin && r.pin !== '0');
   if (!valid.length) return 0;
   const map = await getUserRecords(sn);
   for (const r of valid) map[r.pin] = r;
   const value = JSON.stringify(map);
   await db.setting.upsert({ where: { key: recKey(sn) }, update: { value }, create: { key: recKey(sn), value } });
+  if (fromDevice) await noteUserListArrived(sn).catch((e) => console.warn('[device users]', e));
   return valid.length;
+}
+
+// ===== حماية بيانات الجهاز عند الرفع (أجهزة ADMS / SpeedFace) =====
+// قبل ما نضيف موظف على جهاز بيبعت للبرنامج لازم نكون عارفين قائمة موظفين الجهاز كاملة وحديثة:
+// لو بعتنا «إضافة» لرقم موجود فعلًا على الجهاز ممكن الكارت/كلمة السر/الصلاحية تتمسح.
+// فبنطلب القائمة الأول، ولما توصل (ونستنى 20 ثانية لو جت على دفعات) الرفع يكمل لوحده.
+const queryKey = (sn: string) => `adms:userquery:${sn}`;
+const listKey = (sn: string) => `adms:userlist:${sn}`;
+const pendingKey = (sn: string) => `adms:pendingupload:${sn}`;
+const LIST_FRESH_MS = 30 * 60_000;
+const QUERY_WAIT_MS = 15 * 60_000;
+
+async function readTime(key: string): Promise<number> {
+  const row = await db.setting.findUnique({ where: { key } }).catch(() => null);
+  const t = row?.value ? new Date(row.value).getTime() : 0;
+  return Number.isFinite(t) ? t : 0;
+}
+async function writeSetting(key: string, value: string) {
+  await db.setting.upsert({ where: { key }, update: { value }, create: { key, value } });
+}
+
+/** اطلب من الجهاز قائمة كل موظفيه (الرد يوصل خلال ثواني لو متصل) */
+export async function requestUserList(sn: string) {
+  const acc = await isAccDevice(sn).catch(() => false);
+  await queueCommands(sn, [acc ? 'DATA QUERY tablename=user,fielddesc=*,filter=*' : 'DATA QUERY USERINFO']);
+  await writeSetting(queryKey(sn), new Date().toISOString());
+}
+
+/** هل وصلت قائمة موظفين الجهاز كاملة بعد آخر طلب ومن قريب؟ */
+export async function userListFresh(sn: string): Promise<boolean> {
+  const [q, l] = await Promise.all([readTime(queryKey(sn)), readTime(listKey(sn))]);
+  return !!q && !!l && l >= q && Date.now() - l < LIST_FRESH_MS;
+}
+
+const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** وصل مستخدمين من الجهاز: لو كنا طالبين القائمة نعتبرها وصلت، ونكمل أي رفع مستني */
+async function noteUserListArrived(sn: string) {
+  const q = await readTime(queryKey(sn));
+  if (!q || Date.now() - q > QUERY_WAIT_MS) return;
+  await writeSetting(listKey(sn), new Date().toISOString());
+  const pend = await db.setting.findUnique({ where: { key: pendingKey(sn) } }).catch(() => null);
+  if (!pend?.value) return;
+  const old = pendingTimers.get(sn);
+  if (old) clearTimeout(old);
+  pendingTimers.set(sn, setTimeout(async () => {
+    pendingTimers.delete(sn);
+    try {
+      const row = await db.setting.findUnique({ where: { key: pendingKey(sn) } });
+      if (!row?.value) return;
+      await db.setting.delete({ where: { key: pendingKey(sn) } }).catch(() => {});
+      const p = JSON.parse(row.value) as { ids?: string[] | null; at?: string };
+      if (p.at && Date.now() - new Date(p.at).getTime() > QUERY_WAIT_MS) return;
+      const dev = await db.device.findFirst({ where: { sn }, select: { id: true } });
+      if (dev) await uploadEmployeesToDevice(dev.id, p.ids || undefined);
+    } catch (e) { console.warn('[device upload]', e); }
+  }, 20_000));
 }
 
 /** أجهزة الحضور (ADMS): أسطر "USER PIN=1\tName=..\tPri=0\tPasswd=..\tCard=.." */
@@ -110,7 +168,7 @@ export async function syncEmployeeNameToDevices(employeeId: string): Promise<Nam
       if (!rec) { results.push({ device: d.name, result: 'not_on_device' }); continue; }
       const cmd = (await isAccDevice(d.sn)) ? accUserUpdate(rec, name) : attUserUpdate(rec, name);
       await queueCommands(d.sn, [cmd]);
-      await saveUserRecords(d.sn, [{ ...rec, name }]);
+      await saveUserRecords(d.sn, [{ ...rec, name }], false);
       results.push({ device: d.name, result: 'queued' });
     } catch (e) {
       results.push({ device: d.name, result: 'failed', detail: e instanceof Error ? e.message : String(e) });
@@ -145,7 +203,7 @@ export function accUserCreate(pin: string, name: string): string[] {
 }
 
 export interface UploadResult {
-  device: string; mode: 'queued' | 'written';
+  device: string; mode: 'queued' | 'written' | 'waiting';
   added: { pin: string; name: string }[]; existing: number; renamed: number;
   invalid: { code: string; name: string; reason: string }[];
   message: string;
@@ -192,6 +250,14 @@ export async function uploadEmployeesToDevice(deviceId: string, employeeIds?: st
     renamed = r.renamed.length;
     mode = 'written';
   } else {
+    // لازم قائمة موظفين الجهاز تكون واصلة حديثًا — وإلا نطلبها والرفع يكمل لوحده لما توصل
+    if (!(await userListFresh(d.sn))) {
+      await requestUserList(d.sn);
+      await writeSetting(pendingKey(d.sn), JSON.stringify({ ids: employeeIds?.length ? employeeIds : null, at: new Date().toISOString() }));
+      const message = `جاري قراءة موظفين «${d.name}» الأول علشان منغيّرش بيانات أي موظف موجود عليه — الرفع هيكمل لوحده خلال دقيقة لو الجهاز متصل`;
+      await logAudit({ action: 'sync', entity: 'device', entityId: d.id, description: message }).catch(() => {});
+      return { device: d.name, mode: 'waiting', added: [], existing: 0, renamed: 0, invalid, message };
+    }
     const recs = await getUserRecords(d.sn);
     const { getDeviceUsers } = await import('@/lib/zk/adms');
     const names = await getDeviceUsers(d.sn).catch(() => ({} as Record<string, string>));
@@ -204,7 +270,7 @@ export async function uploadEmployeesToDevice(deviceId: string, employeeIds?: st
       await queueCommands(d.sn, cmds);
       await saveUserRecords(d.sn, fresh.map((x): Rec => (acc
         ? { pin: x.pin, name: x.name, cardno: '', password: '', group: '1', starttime: '0', endtime: '0', privilege: '0', disable: '0', verify: '0' }
-        : { pin: x.pin, name: x.name, pri: '0', passwd: '', card: '', grp: '1', tz: '0000000100000000', verify: '0' })));
+        : { pin: x.pin, name: x.name, pri: '0', passwd: '', card: '', grp: '1', tz: '0000000100000000', verify: '0' })), false);
     }
     added = fresh;
     // موجودون على الجهاز باسم مختلف عن البرنامج → نرسل الاسم الجديد (باقي بياناتهم على الجهاز كما هي)
@@ -216,7 +282,7 @@ export async function uploadEmployeesToDevice(deviceId: string, employeeIds?: st
       updates.push(acc ? accUserUpdate(rec, x.name) : attUserUpdate(rec, x.name));
       updatedRecs.push({ ...rec, name: x.name });
     }
-    if (updates.length) { await queueCommands(d.sn, updates); await saveUserRecords(d.sn, updatedRecs); }
+    if (updates.length) { await queueCommands(d.sn, updates); await saveUserRecords(d.sn, updatedRecs, false); }
     renamed = updates.length;
   }
   // رقم الجهاز يُحفظ على الموظف (لو فارغ) — بصماته القادمة تتطابق مباشرة

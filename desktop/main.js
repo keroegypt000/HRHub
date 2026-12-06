@@ -244,7 +244,7 @@ function candidateFrom(d) {
 
 ipcMain.handle('db:current', () => ({
   database: config.database ? { ...config.database, password: undefined } : { type: 'sqlite' },
-  current: isMssql() ? 'mssql' : 'sqlite', hasLocalData: hasLocalData(), firstRun: !!setupDone, error: setupError,
+  current: isMssql() ? 'mssql' : 'sqlite', hasLocalData: hasLocalData(), firstRun: !!setupDone, error: setupError, preferred: preferredDb,
 }));
 ipcMain.handle('db:test', async (_e, d) => {
   const c = candidateFrom(d);
@@ -304,8 +304,24 @@ function openDbSetup(firstRun, error = '') {
   return p;
 }
 
+/** اختيار صفحة «قاعدة البيانات» في التسطيب (installer.nsh) — يُقرأ مرة واحدة ثم يُحذف */
+let preferredDb = null;
+function takeInstallerChoice() {
+  const f = path.join(DATA, 'db-choice.txt');
+  let v = '';
+  try { v = fs.readFileSync(f, 'utf8').replace(/^﻿/, '').trim(); } catch { return null; }
+  try { fs.unlinkSync(f); } catch {}
+  return v === 'mssql' || v === 'sqlite' ? v : null;
+}
+
 /** تحديد القاعدة قبل التشغيل: العملاء الحاليون يبقون على الافتراضية، والتثبيت الجديد يختار */
 async function ensureDatabaseChoice() {
+  const choice = takeInstallerChoice();
+  if (choice) log(`installer database choice: ${choice}`);
+  // اختار SQL Server في التسطيب → شاشة بيانات الاتصال قبل التشغيل (ونقل البيانات الحالية لو موجودة)
+  if (choice === 'mssql' && !isMssql()) { preferredDb = 'mssql'; await openDbSetup(true); return; }
+  // اختار الافتراضية في تسطيب جديد → بدون أي شاشة
+  if (choice === 'sqlite' && !config.database) { config.database = { type: 'sqlite' }; saveConfig(); return; }
   if (!config.database) {
     if (hasLocalData()) { config.database = { type: 'sqlite' }; saveConfig(); return; }
     await openDbSetup(true);
