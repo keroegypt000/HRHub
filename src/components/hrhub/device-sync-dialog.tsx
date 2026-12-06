@@ -8,7 +8,10 @@ import { api } from '@/lib/client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { EmployeePicker, type PickerEmployee } from '@/components/hrhub/employee-picker';
+import { Switch } from '@/components/ui/switch';
 import { Download, Upload, RefreshCcw, ShieldCheck } from 'lucide-react';
+
+type Fields = { name: boolean; card: boolean; password: boolean; finger: boolean };
 
 interface DeviceRow { id: string; name: string; vendor?: string; mode?: string; enabled?: boolean; status?: string; kind?: string }
 interface Line { device: string; ok: boolean; text: string }
@@ -25,6 +28,7 @@ export function DeviceSyncDialog({ open, onOpenChange, employee }: {
   const [who, setWho] = useState<string>('all');
   const [busy, setBusy] = useState<Op | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
+  const [fields, setFields] = useState<Fields>({ name: true, card: true, password: true, finger: true });
 
   useEffect(() => {
     if (!open) return;
@@ -42,7 +46,11 @@ export function DeviceSyncDialog({ open, onOpenChange, employee }: {
 
   const ids = who === 'all' ? undefined : [who];
   const target = employee ? `${employee.name} (${employee.code})` : who === 'all' ? 'كل الموظفين' : (() => { const e = employees.find((x) => x.id === who); return e ? `${e.name} (${e.code})` : 'موظف'; })();
-  const post = <T,>(path: string) => api<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ids ? { employeeIds: ids } : {}) });
+  // البصمة بتتنقل بين أجهزة الشبكة (ZKTeco 4370) بس — اتجربت على cave1
+  const picked = devices.filter((d) => chosen.includes(d.id));
+  const fingerOk = picked.length > 0 && picked.every((d) => d.vendor === 'zkteco' && d.mode === 'local');
+  const sent: Fields = { ...fields, finger: fields.finger && fingerOk };
+  const post = <T,>(path: string) => api<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(ids ? { employeeIds: ids } : {}), fields: sent }) });
 
   const pullOne = async (d: DeviceRow): Promise<Line> => {
     try {
@@ -98,6 +106,24 @@ export function DeviceSyncDialog({ open, onOpenChange, employee }: {
               ))}
             </div>
           </div>
+          <div className="space-y-1.5">
+            <p className="font-medium">البيانات اللي تتنقل</p>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {([
+                ['id', 'رقم الموظف (ID)', true, true, 'دايمًا — بيه بنعرف الموظف'],
+                ['name', 'الاسم', fields.name, false, ''],
+                ['card', 'الكارت', fields.card, false, ''],
+                ['password', 'كلمة السر', fields.password, false, ''],
+                ['finger', 'بصمة الصباع', fields.finger && fingerOk, !fingerOk, fingerOk ? '' : 'متاحة بين أجهزة الشبكة (4370) بس'],
+                ['face', 'الوجه', false, true, 'لازم يتسجل على كل جهاز — كل موديل بيحفظه بطريقة مختلفة'],
+              ] as [string, string, boolean, boolean, string][]).map(([k, label, on, locked, hint]) => (
+                <label key={k} className={`flex items-center gap-2 rounded-md border p-2 ${locked && !on ? 'opacity-60' : ''}`}>
+                  <Switch checked={on} disabled={locked || !!busy} onCheckedChange={(v) => setFields({ ...fields, [k]: v })} />
+                  <span className="flex-1">{label}{hint && <span className="block text-[11px] text-muted-foreground">{hint}</span>}</span>
+                </label>
+              ))}
+            </div>
+          </div>
           <div className="grid gap-2 sm:grid-cols-3">
             <Button variant="outline" disabled={!!busy || !chosen.length} onClick={() => run('pull')} className="text-emerald-700">
               <Download className={`h-4 w-4 ${busy === 'pull' ? 'animate-pulse' : ''}`} /> سحب من البصمة
@@ -110,9 +136,9 @@ export function DeviceSyncDialog({ open, onOpenChange, employee }: {
             </Button>
           </div>
           <ul className="space-y-1 text-xs text-muted-foreground">
-            <li>• <b>سحب من البصمة:</b> يربط الموظف برقمه على الجهاز (5 = 005) ويجيب بصماته والاسم لو اتعدل على الجهاز.</li>
-            <li>• <b>رفع للبصمة:</b> يضيف الموظف لو مش على الجهاز، ولو موجود يعدّل اسمه بس.</li>
-            <li className="flex items-start gap-1 text-emerald-800"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" /> البصمة والوجه والكارت وكلمة السر والصلاحية على الجهاز مش بتتمسح ولا بتتغير.</li>
+            <li>• <b>سحب من البصمة:</b> يربط الموظف برقمه على الجهاز (5 = 005)، يجيب حركاته، ويحفظ في البرنامج البيانات اللي مختارها.</li>
+            <li>• <b>رفع للبصمة:</b> يضيف الموظف لو مش على الجهاز، ويكتب البيانات المحفوظة اللي مختارها.</li>
+            <li className="flex items-start gap-1 text-emerald-800"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" /> إضافة بس: البصمة أو الكارت أو كلمة السر الموجودين على الجهاز عمرهم ما بيتمسحوا أو يتغيروا — البصمة بتتكتب لو الصباع ده مش متسجل، والكارت وكلمة السر لو فاضيين.</li>
           </ul>
           {!!lines.length && (
             <div className="space-y-1.5 rounded-lg border p-2">

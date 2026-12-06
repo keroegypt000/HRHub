@@ -6,6 +6,8 @@ import { logAudit } from '@/lib/audit';
 import { queueCommands } from '@/lib/zk/adms';
 import { isAccDevice, parseKV } from '@/lib/zk/acc';
 import { samePin } from '@/lib/pin-match';
+import { getBio, parseFields, DEFAULT_FIELDS, type SyncFields } from '@/lib/zk/bio-store';
+import type { LocalBioWrite } from '@/lib/zk/local';
 
 type Rec = Record<string, string>;
 const recKey = (sn: string) => `adms:userrec:${sn}`;
@@ -76,10 +78,10 @@ async function noteUserListArrived(sn: string) {
       const row = await db.setting.findUnique({ where: { key: pendingKey(sn) } });
       if (!row?.value) return;
       await db.setting.delete({ where: { key: pendingKey(sn) } }).catch(() => {});
-      const p = JSON.parse(row.value) as { ids?: string[] | null; at?: string };
+      const p = JSON.parse(row.value) as { ids?: string[] | null; fields?: unknown; at?: string };
       if (p.at && Date.now() - new Date(p.at).getTime() > QUERY_WAIT_MS) return;
       const dev = await db.device.findFirst({ where: { sn }, select: { id: true } });
-      if (dev) await uploadEmployeesToDevice(dev.id, p.ids || undefined);
+      if (dev) await uploadEmployeesToDevice(dev.id, p.ids || undefined, parseFields(p.fields));
     } catch (e) { console.warn('[device upload]', e); }
   }, 20_000));
 }
@@ -190,14 +192,16 @@ export async function syncEmployeeNameToDevices(employeeId: string): Promise<Nam
 // ===== رفع الموظفين من البرنامج إلى جهاز البصمة =====
 
 /** أمر إضافة مستخدم جديد لجهاز حضور (ADMS) */
-export function attUserCreate(pin: string, name: string): string {
-  return `DATA UPDATE USERINFO PIN=${pin}\tName=${fitBytes(name, 24)}\tPri=0\tPasswd=\tCard=\tGrp=1\tTZ=0000000100000000\tVerify=0`;
+const clean = (v: string) => v.replace(/[\t\r\n=]/g, '').trim();
+
+export function attUserCreate(pin: string, name: string, card = '', password = ''): string {
+  return `DATA UPDATE USERINFO PIN=${pin}\tName=${fitBytes(name, 24)}\tPri=0\tPasswd=${clean(password)}\tCard=${clean(card)}\tGrp=1\tTZ=0000000100000000\tVerify=0`;
 }
 
 /** أوامر إضافة مستخدم جديد لجهاز دخول (acc): المستخدم + صلاحية فتح الباب 1 طوال اليوم */
-export function accUserCreate(pin: string, name: string): string[] {
+export function accUserCreate(pin: string, name: string, card = '', password = ''): string[] {
   return [
-    'DATA UPDATE user ' + [`CardNo=`, `Pin=${pin}`, `Password=`, `Group=1`, `StartTime=0`, `EndTime=0`, `Name=${fitBytes(name, 48)}`, `Privilege=0`, `Disable=0`, `Verify=0`].join('\t'),
+    'DATA UPDATE user ' + [`CardNo=${clean(card)}`, `Pin=${pin}`, `Password=${clean(password)}`, `Group=1`, `StartTime=0`, `EndTime=0`, `Name=${fitBytes(name, 48)}`, `Privilege=0`, `Disable=0`, `Verify=0`].join('\t'),
     `DATA UPDATE userauthorize Pin=${pin}\tAuthorizeTimezoneId=1\tAuthorizeDoorId=1`,
   ];
 }
@@ -207,13 +211,14 @@ export interface UploadResult {
   added: { pin: string; name: string }[]; existing: number; renamed: number;
   invalid: { code: string; name: string; reason: string }[];
   message: string;
+  bio?: { cards: number; passwords: number; fingers: number; fingersSkipped: number; note: string };
 }
 
 /**
  * رفع موظفي البرنامج إلى جهاز: الموظف الموجود على الجهاز (بنفس الرقم حتى بدون الأصفار) لا يُلمس،
  * والجديد يُضاف برقمه بدون أصفار (الجهاز يخزنه كعدد) ويُحفظ هذا الرقم على الموظف ليتطابق مع بصماته.
  */
-export async function uploadEmployeesToDevice(deviceId: string, employeeIds?: string[]): Promise<UploadResult> {
+export async function uploadEmployeesToDevice(deviceId: string, employeeIds?: string[], fields: SyncFields = DEFAULT_FIELDS): Promise<UploadResult> {
   const { devicePin, samePin: same } = await import('@/lib/pin-match');
   const d = await db.device.findUnique({ where: { id: deviceId } });
   if (!d) throw new Error('الجهاز غير موجود');
@@ -241,19 +246,39 @@ export async function uploadEmployeesToDevice(deviceId: string, employeeIds?: st
   let existing = 0;
   let renamed = 0;
   let mode: UploadResult['mode'] = 'queued';
+  const bio = { cards: 0, passwords: 0, fingers: 0, fingersSkipped: 0, note: '' };
   if (d.mode === 'local') {
     if (!d.ipAddress) throw new Error('لم يُسجَّل عنوان IP للجهاز');
     const { addLocalUsers } = await import('@/lib/zk/local');
-    const r = await addLocalUsers({ ip: d.ipAddress, port: d.port || 4370, commKey: d.commKey || undefined }, ready.map(({ pin, name }) => ({ pin, name })));
+    const opts = { ip: d.ipAddress, port: d.port || 4370, commKey: d.commKey || undefined };
+    const r = await addLocalUsers(opts, ready.map(({ pin, name }) => ({ pin, name })), fields.name);
     added = ready.filter((x) => r.added.includes(x.pin));
     existing = r.existing.length;
     renamed = r.renamed.length;
     mode = 'written';
+    // الكارت / كلمة السر / البصمة المحفوظة في البرنامج → الجهاز (إضافة بس، الموجود ما بيتلمسش)
+    if (fields.card || fields.password || fields.finger) {
+      const items: LocalBioWrite[] = [];
+      for (const x of ready) {
+        const b = await getBio(x.pin);
+        if (!b) continue;
+        const it: LocalBioWrite = { pin: x.pin, card: fields.card ? b.card : undefined, password: fields.password ? b.password : undefined, fingers: fields.finger ? b.fingers : undefined, fpVersion: b.fpVersion };
+        if (it.card || it.password || it.fingers?.length) items.push(it);
+      }
+      if (items.length) {
+        const { writeLocalBio } = await import('@/lib/zk/local');
+        try {
+          const w = await writeLocalBio(opts, items);
+          bio.cards = w.cards; bio.passwords = w.passwords; bio.fingers = w.fingers; bio.fingersSkipped = w.fingersSkipped;
+          if (w.fingersSkipped) bio.note = `${w.fingersSkipped} بصمة مااتنقلتش (نوع البصمة على الجهاز مختلف أو الجهاز رفض)`;
+        } catch (e) { bio.note = `تعذر رفع الكارت/كلمة السر/البصمة: ${e instanceof Error ? e.message : e}`; }
+      } else bio.note = 'مفيش كارت/كلمة سر/بصمة محفوظة للموظفين دول — اسحبها الأول من الجهاز اللي متسجلين عليه';
+    }
   } else {
     // لازم قائمة موظفين الجهاز تكون واصلة حديثًا — وإلا نطلبها والرفع يكمل لوحده لما توصل
     if (!(await userListFresh(d.sn))) {
       await requestUserList(d.sn);
-      await writeSetting(pendingKey(d.sn), JSON.stringify({ ids: employeeIds?.length ? employeeIds : null, at: new Date().toISOString() }));
+      await writeSetting(pendingKey(d.sn), JSON.stringify({ ids: employeeIds?.length ? employeeIds : null, fields, at: new Date().toISOString() }));
       const message = `جاري قراءة موظفين «${d.name}» الأول علشان منغيّرش بيانات أي موظف موجود عليه — الرفع هيكمل لوحده خلال دقيقة لو الجهاز متصل`;
       await logAudit({ action: 'sync', entity: 'device', entityId: d.id, description: message }).catch(() => {});
       return { device: d.name, mode: 'waiting', added: [], existing: 0, renamed: 0, invalid, message };
@@ -265,18 +290,29 @@ export async function uploadEmployeesToDevice(deviceId: string, employeeIds?: st
     const fresh = ready.filter((x) => !onDevice.some((p) => same(p, x.pin)));
     existing = ready.length - fresh.length;
     const acc = await isAccDevice(d.sn);
-    const cmds = fresh.flatMap((x) => (acc ? accUserCreate(x.pin, x.name) : [attUserCreate(x.pin, x.name)]));
+    // الكارت وكلمة السر المحفوظين بيتبعتوا مع الموظف الجديد بس (الموجود على الجهاز ما بيتلمسش)
+    const extra = new Map<string, { card: string; password: string }>();
+    if (fields.card || fields.password) {
+      for (const x of fresh) {
+        const b = await getBio(x.pin);
+        const card = fields.card ? b?.card || '' : ''; const password = fields.password ? b?.password || '' : '';
+        if (card || password) { extra.set(x.pin, { card, password }); if (card) bio.cards++; if (password) bio.passwords++; }
+      }
+    }
+    if (fields.finger) bio.note = 'نقل البصمة متاح لأجهزة الشبكة (4370) بس حاليًا — الموظف يسجل بصمته على الجهاز ده';
+    const ex = (pin: string) => extra.get(pin) || { card: '', password: '' };
+    const cmds = fresh.flatMap((x) => (acc ? accUserCreate(x.pin, x.name, ex(x.pin).card, ex(x.pin).password) : [attUserCreate(x.pin, x.name, ex(x.pin).card, ex(x.pin).password)]));
     if (cmds.length) {
       await queueCommands(d.sn, cmds);
       await saveUserRecords(d.sn, fresh.map((x): Rec => (acc
-        ? { pin: x.pin, name: x.name, cardno: '', password: '', group: '1', starttime: '0', endtime: '0', privilege: '0', disable: '0', verify: '0' }
-        : { pin: x.pin, name: x.name, pri: '0', passwd: '', card: '', grp: '1', tz: '0000000100000000', verify: '0' })), false);
+        ? { pin: x.pin, name: x.name, cardno: ex(x.pin).card, password: ex(x.pin).password, group: '1', starttime: '0', endtime: '0', privilege: '0', disable: '0', verify: '0' }
+        : { pin: x.pin, name: x.name, pri: '0', passwd: ex(x.pin).password, card: ex(x.pin).card, grp: '1', tz: '0000000100000000', verify: '0' })), false);
     }
     added = fresh;
     // موجودون على الجهاز باسم مختلف عن البرنامج → نرسل الاسم الجديد (باقي بياناتهم على الجهاز كما هي)
     const updates: string[] = []; const updatedRecs: Rec[] = [];
     for (const x of ready) {
-      if (fresh.includes(x)) continue;
+      if (!fields.name || fresh.includes(x)) continue;
       const rec = recs[x.pin] ?? Object.values(recs).find((r) => same(r.pin, x.pin));
       if (!rec || (rec.name || '').trim() === fitBytes(x.name, acc ? 48 : 24).trim()) continue;
       updates.push(acc ? accUserUpdate(rec, x.name) : attUserUpdate(rec, x.name));
@@ -296,10 +332,12 @@ export async function uploadEmployeesToDevice(deviceId: string, employeeIds?: st
       : `تم رفع ${added.length} موظف على «${d.name}»`)
       + (existing ? ` — ${existing} موجودين عليه بالفعل` : '')
     : `لا يوجد موظفون جدد للرفع — ${existing} موجودين على «${d.name}» بالفعل`;
-  const fullMessage = message + (renamed ? ` — وتعديل اسم ${renamed} على الجهاز` : '');
+  const bioText = [bio.fingers && `${bio.fingers} بصمة`, bio.cards && `${bio.cards} كارت`, bio.passwords && `${bio.passwords} كلمة سر`].filter(Boolean).join('، ');
+  const fullMessage = message + (renamed ? ` — وتعديل اسم ${renamed} على الجهاز` : '')
+    + (bioText ? ` — واتنقل: ${bioText}` : '') + (bio.note ? ` — ${bio.note}` : '');
   await logAudit({
     action: 'sync', entity: 'device', entityId: d.id,
     description: `${fullMessage}${invalid.length ? ` — لم يُرفع ${invalid.length}: ${invalid.slice(0, 10).map((i) => `${i.name} (${i.code})`).join('، ')}` : ''}`,
   }).catch(() => {});
-  return { device: d.name, mode, added: added.map(({ pin, name }) => ({ pin, name })), existing, renamed, invalid, message: fullMessage };
+  return { device: d.name, mode, added: added.map(({ pin, name }) => ({ pin, name })), existing, renamed, invalid, message: fullMessage, bio };
 }

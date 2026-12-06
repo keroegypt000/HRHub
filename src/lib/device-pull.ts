@@ -10,6 +10,7 @@ import { linkPunchesToEmployees } from '@/lib/link-punches';
 import { savePunchPhoto, punchPhotoKey } from '@/lib/zk/photos';
 import { resolveEmployeeByPin, recomputeRange } from '@/lib/attendance';
 import { decryptSecret } from '@/lib/settings';
+import { saveBio, DEFAULT_FIELDS, type SyncFields } from '@/lib/zk/bio-store';
 
 export class DevicePullError extends Error {}
 
@@ -173,7 +174,7 @@ export async function importRequestedRecently(sn: string): Promise<{ pins: strin
  * الاسم المعدل على الجهاز ينزل على البرنامج، ورقم الجهاز يُحفظ لو فاضي.
  * create=true: الرقم غير الموجود في البرنامج يُضاف موظفًا جديدًا.
  */
-export async function applyDeviceUsers(deviceName: string, users: { pin: string; name: string }[], create: boolean) {
+export async function applyDeviceUsers(deviceName: string, users: { pin: string; name: string }[], create: boolean, useNames = true) {
   const { matchEmployeeByPin, nameFromDevice, IMPORT_NOTE } = await import('@/lib/pin-match');
   let created = 0; let existing = 0;
   const createdList: { code: string; name: string }[] = [];
@@ -188,7 +189,7 @@ export async function applyDeviceUsers(deviceName: string, users: { pin: string;
       existing++; toLink.push(found.id);
       const emp = await db.employee.findUnique({ where: { id: found.id }, select: { code: true, name: true, nameEn: true, pin: true } });
       if (!emp) continue;
-      const patch = nameFromDevice(emp, rawName, pin);
+      const patch = useNames ? nameFromDevice(emp, rawName, pin) : null;
       const data = { ...(patch || {}), ...(emp.pin ? {} : { pin }) };
       if (Object.keys(data).length) await db.employee.update({ where: { id: found.id }, data });
       if (patch) renamedList.push({ code: emp.code, from: patch.name ? emp.name : (emp.nameEn || ''), to: (patch.name || patch.nameEn)! });
@@ -206,17 +207,18 @@ export interface ImportUsersResult {
   onDevice: number; created: number; existing: number; linkedPunches: number; renamed: number;
   createdList: { code: string; name: string }[]; renamedList: { code: string; from: string; to: string }[];
   ambiguous: string[]; message: string;
+  bio?: { cards: number; passwords: number; fingers: number; note: string };
 }
 
 /**
  * استيراد الموظفين المسجلين على جهاز البصمة: كل رقم غير موجود في النظام يُضاف موظفًا جديدًا
  * (الرقم الوظيفي = رقم الجهاز)، ثم تُربط كل بصماته السابقة. الموجودون لا يُعدَّلون.
  */
-export async function importDeviceUsers(deviceId: string, userId?: string | null, employeeIds?: string[]): Promise<ImportUsersResult> {
+export async function importDeviceUsers(deviceId: string, userId?: string | null, employeeIds?: string[], fields: SyncFields = DEFAULT_FIELDS): Promise<ImportUsersResult> {
   const device = await db.device.findUnique({ where: { id: deviceId } });
   if (!device) throw new DevicePullError('الجهاز غير موجود');
   // موظفين مختارين فقط: أرقامهم (رقم البصمة أو الرقم الوظيفي)
-  const { samePin } = await import('@/lib/pin-match');
+  const { samePin, devicePin } = await import('@/lib/pin-match');
   const onlyPins = employeeIds?.length
     ? (await db.employee.findMany({ where: { id: { in: employeeIds } }, select: { pin: true, code: true } })).flatMap((e) => [e.pin, e.code].filter(Boolean) as string[])
     : null;
@@ -253,8 +255,45 @@ export async function importDeviceUsers(deviceId: string, userId?: string | null
 
   const unique = new Map<string, string>();
   for (const u of users) if (u.pin && !unique.has(u.pin) && wanted(u.pin)) unique.set(u.pin, u.name);
-  const { created, existing, createdList, renamedList, ambiguous, toLink } = await applyDeviceUsers(device.name, [...unique].map(([pin, name]) => ({ pin, name })), true);
+  const { created, existing, createdList, renamedList, ambiguous, toLink } = await applyDeviceUsers(device.name, [...unique].map(([pin, name]) => ({ pin, name })), true, fields.name);
   const linkedPunches = await linkPunchesToEmployees(toLink);
+
+  // الكارت / كلمة السر / البصمة: بتتحفظ في البرنامج علشان تترفع على جهاز تاني (قراءة فقط من الجهاز)
+  const bio = { cards: 0, passwords: 0, fingers: 0, note: '' };
+  if (fields.card || fields.password || fields.finger) {
+    try {
+      if (device.mode === 'local' && device.vendor === 'zkteco' && device.ipAddress) {
+        const { readLocalBio } = await import('@/lib/zk/local');
+        const r = await readLocalBio({ ip: device.ipAddress, port: device.port || 4370, commKey: device.commKey || undefined }, fields.finger);
+        for (const u of r.users) {
+          if (!unique.has(u.pin)) continue;
+          const fingers = fields.finger ? r.fingers[devicePin(u.pin)] || [] : [];
+          const patch = { card: fields.card ? u.card : undefined, password: fields.password ? u.password : undefined, fingers, fpVersion: r.fpVersion, from: device.name };
+          if (!patch.card && !patch.password && !fingers.length) continue;
+          await saveBio(u.pin, patch);
+          if (patch.card) bio.cards++;
+          if (patch.password) bio.passwords++;
+          bio.fingers += fingers.length;
+        }
+      } else if (device.mode === 'push' && device.vendor === 'zkteco') {
+        const { getUserRecords } = await import('@/lib/zk/user-records');
+        const recs = await getUserRecords(device.sn);
+        for (const r of Object.values(recs)) {
+          if (!unique.has(r.pin)) continue;
+          const card = fields.card ? (r.cardno || r.card || '').replace(/^0+$/, '') : '';
+          const password = fields.password ? (r.password || r.passwd || '') : '';
+          if (!card && !password) continue;
+          await saveBio(r.pin, { card: card || undefined, password: password || undefined, from: device.name });
+          if (card) bio.cards++;
+          if (password) bio.passwords++;
+        }
+        if (fields.finger) bio.note = 'البصمة بتتسحب من أجهزة الشبكة (4370) بس حاليًا';
+      } else if (fields.finger) bio.note = 'البصمة مش متاحة لهذا الجهاز';
+    } catch (e) {
+      bio.note = `تعذر قراءة الكارت/كلمة السر/البصمة: ${e instanceof Error ? e.message : e}`;
+    }
+  }
+  const bioText = [bio.fingers && `${bio.fingers} بصمة`, bio.cards && `${bio.cards} كارت`, bio.passwords && `${bio.passwords} كلمة سر`].filter(Boolean).join('، ');
 
   await logAudit({
     userId: userId || undefined, action: 'create', entity: 'employee', entityId: device.id,
@@ -264,11 +303,13 @@ export async function importDeviceUsers(deviceId: string, userId?: string | null
   });
 
   return {
-    onDevice: unique.size, created, existing, linkedPunches, createdList, renamed: renamedList.length, renamedList, ambiguous,
+    bio, onDevice: unique.size, created, existing, linkedPunches, createdList, renamed: renamedList.length, renamedList, ambiguous,
     message: (created
       ? `تمت إضافة ${created} موظف من الجهاز وربط ${linkedPunches} بصمة — أكمل بياناتهم (الراتب، القسم، تاريخ التعيين) من صفحة الموظفين`
       : `كل موظفي الجهاز (${unique.size}) موجودون في النظام — رُبطت ${linkedPunches} بصمة`)
       + (renamedList.length ? ` — اتحدّث اسم ${renamedList.length} موظف من الجهاز` : '')
+      + (bioText ? ` — اتحفظ في البرنامج: ${bioText}` : '')
+      + (bio.note ? ` — ${bio.note}` : '')
       + (ambiguous.length ? ` — تنبيه: الأرقام ${ambiguous.join('، ')} لها أكثر من موظف في البرنامج (مثل 05 و 005) — صحّح رقم البصمة يدويًا` : ''),
   };
 }
