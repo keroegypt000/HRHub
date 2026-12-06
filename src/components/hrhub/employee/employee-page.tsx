@@ -242,7 +242,7 @@ export function EmployeePage({ id, open, onClose, canWrite, companyName, account
               </TabsContent>
 
               <TabsContent value="device" className="pt-3">
-                <EmployeeDevicePanel employeeId={e.id} canWrite={canWrite} />
+                <EmployeeDevicePanel employeeId={e.id} employeeName={e.name} canWrite={canWrite} />
               </TabsContent>
 
               <TabsContent value="leaves" className="pt-3 space-y-2">

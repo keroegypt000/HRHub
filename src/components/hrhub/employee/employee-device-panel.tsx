@@ -9,11 +9,18 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
-import { CreditCard, Eye, EyeOff, Fingerprint, KeyRound, ScanFace, Save, Server } from 'lucide-react';
-import { LockedBadge, MiniTable, Notice, Section } from '@/components/hrhub/kit';
+import { CreditCard, Eye, EyeOff, Fingerprint, KeyRound, ScanFace, Save, Server, Trash2 } from 'lucide-react';
+import { CheckList, DangerZone, LockedBadge, MiniTable, Notice, Section, useConfirm } from '@/components/hrhub/kit';
+import { deviceDeleteWarning } from '@/components/hrhub/device-users-dialog';
+import type { DeleteDeviceUsersResult } from '@/lib/zk/device-users';
 import type { EmployeeDeviceData } from '@/lib/zk/employee-device-data';
 
-export function EmployeeDevicePanel({ employeeId, canWrite }: { employeeId: string; canWrite: boolean }) {
+export function EmployeeDevicePanel({ employeeId, employeeName, canWrite }: { employeeId: string; employeeName: string; canWrite: boolean }) {
+  const [devices, setDevices] = useState<{ id: string; name: string; status?: string }[]>([]);
+  const [delOn, setDelOn] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const [delResult, setDelResult] = useState<string[]>([]);
+  const { confirm, dialog } = useConfirm();
   const [data, setData] = useState<EmployeeDeviceData | null>(null);
   const [card, setCard] = useState('');
   const [password, setPassword] = useState('');
@@ -25,6 +32,33 @@ export function EmployeeDevicePanel({ employeeId, canWrite }: { employeeId: stri
     api<EmployeeDeviceData>(`/api/employees/${employeeId}/device-data`).then(apply).catch((e) => toast.error(e instanceof Error ? e.message : 'تعذر التحميل'));
   }, [employeeId]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!canWrite) return;
+    api<{ rows: { id: string; name: string; vendor?: string; enabled?: boolean; status?: string }[] }>('/api/devices')
+      .then((r) => setDevices((r.rows || []).filter((d) => d.enabled !== false && d.vendor === 'zkteco')))
+      .catch(() => setDevices([]));
+  }, [canWrite]);
+
+  const removeFromDevices = async () => {
+    if (!data?.pin || !delOn.length) return;
+    const chosen = devices.filter((d) => delOn.includes(d.id));
+    const ok = await confirm({
+      title: `مسح «${employeeName}» من ${chosen.length} جهاز بصمة؟`,
+      description: deviceDeleteWarning([`${employeeName} (${data.pin})`], chosen.map((d) => d.name)),
+      confirmText: 'مسح من الجهاز نهائيًا', danger: true,
+    });
+    if (!ok) return;
+    setDeleting(true);
+    const lines: string[] = [];
+    for (const d of chosen) {
+      try {
+        const r = await api<DeleteDeviceUsersResult>(`/api/devices/${d.id}/users`, { method: 'DELETE', body: JSON.stringify({ pins: [data.pin], confirm: true }) });
+        lines.push(r.deleted.length ? r.message : `«${d.name}»: الموظف مش موجود على الجهاز`);
+      } catch (e) { lines.push(`«${d.name}»: ${e instanceof Error ? e.message : 'تعذر المسح'}`); }
+    }
+    setDelResult(lines); setDelOn([]); setDeleting(false);
+    load();
+  };
 
   const save = async () => {
     setSaving(true);
@@ -107,6 +141,21 @@ export function EmployeeDevicePanel({ employeeId, canWrite }: { employeeId: stri
           )}
         </Section>
       )}
+
+      {canWrite && !!devices.length && (
+        <DangerZone title="مسح الموظف ده من أجهزة البصمة"
+          description="ده بيمسحه من الجهاز نفسه بس (بصماته ووشه وكارته) — الموظف في البرنامج وحركاته مش بيتمسحوا. لحذف الموظف من البرنامج استخدم زرار الحذف في قايمة الموظفين.">
+          <CheckList columns={2} value={delOn} onChange={setDelOn} items={devices.map((d) => ({
+            id: d.id, label: d.name,
+            end: <span className={`h-2 w-2 rounded-full ${d.status === 'online' ? 'bg-emerald-500' : 'bg-gray-300'}`} />,
+          }))} />
+          <Button className="bg-red-600 text-white hover:bg-red-700" disabled={deleting || !delOn.length || !data.pin} onClick={removeFromDevices}>
+            <Trash2 className="h-4 w-4" /> {deleting ? 'جارٍ المسح...' : `مسح من الأجهزة المختارة (${delOn.length})`}
+          </Button>
+          {!!delResult.length && <Notice tone="info" className="text-xs">{delResult.map((l, i) => <p key={i}>{l}</p>)}</Notice>}
+        </DangerZone>
+      )}
+      {dialog}
     </div>
   );
 }

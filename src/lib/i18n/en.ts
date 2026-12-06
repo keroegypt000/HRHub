@@ -2008,10 +2008,91 @@ export const EN_EXACT: Record<string, string> = {
 "كلمة السر على الجهاز لازم تكون أرقام بس (لحد 8)": "Device password must be digits only (up to 8)",
 "قبل": "Before",
 "بعد": "After",
-"لا توجد بنود": "No items"
+"لا توجد بنود": "No items",
+"المستخدمين على الجهاز": "Users on device",
+"الرقم على الجهاز": "No. on device",
+"الاسم على الجهاز": "Name on device",
+"في البرنامج": "In the program",
+"مش في البرنامج": "Not in the program",
+"مسح من جهاز البصمة نفسه": "Delete from the device itself",
+"اختار من الجدول اللي فوق بالمربعات. ده بيمسح الموظف وبصماته وكارته من الجهاز بس — مش من البرنامج. لمسح موظف من البرنامج استخدم زرار الحذف في صفحة الموظفين.": "Tick users in the table above. This deletes the user with their fingerprints and card from the device only — not from the program. To delete an employee from the program, use the delete button on the Employees page.",
+"مسح الموظف ده من أجهزة البصمة": "Delete this employee from fingerprint devices",
+"ده بيمسحه من الجهاز نفسه بس (بصماته ووشه وكارته) — الموظف في البرنامج وحركاته مش بيتمسحوا. لحذف الموظف من البرنامج استخدم زرار الحذف في قايمة الموظفين.": "This deletes them from the device only (fingerprints, face and card) — the employee and their punches stay in the program. To delete the employee from the program, use the delete button in the employee list.",
+"مسح من الجهاز نهائيًا": "Delete from device permanently",
+"الموظف في البرنامج وحركاته القديمة مش هيتمسحوا.": "The employee in the program and their past punches are NOT deleted.",
+"بصماتهم ووشهم وكارتهم وكلمة السر هيتمسحوا من الجهاز ومش هيرجعوا — لازم يتسجلوا تاني على الجهاز.": "Their fingerprints, face, card and password will be deleted from the device and cannot be restored — they must enroll again on the device.",
+"جارٍ المسح...": "Deleting...",
+"تعذر المسح": "Delete failed",
+"جارٍ قراءة الجهاز...": "Reading the device...",
+"مفيش مستخدمين على الجهاز": "No users on the device",
+"تعذر قراءة الجهاز": "Could not read the device",
+"تحديث القائمة من الجهاز": "Refresh list from device",
+"لسه موصلتش قائمة من الجهاز.": "No list received from the device yet.",
+"اتطلبت القائمة من الجهاز — بتوصل خلال ثواني لو متصل": "List requested from the device — it arrives within seconds if connected",
+"لازم تأكيد المسح من نافذة التأكيد": "Deletion must be confirmed in the confirmation window",
+"اختار موظف واحد على الأقل": "Select at least one employee",
+"عرض ومسح مستخدمين الجهاز متاح لأجهزة ZKTeco بس": "Viewing and deleting device users is available for ZKTeco devices only",
+"أقصى عدد في المرة 500": "Maximum 500 at a time",
+"الموظف مش موجود على الجهاز": "The employee is not on the device"
 };
 
 export const EN_PATTERNS: [string, string][] = [
+[
+"^مسح (\\d+) من جهاز البصمة؟$",
+"Delete $1 from the fingerprint device?"
+],
+[
+"^مسح المختارين من الجهاز \\((\\d+)\\)$",
+"Delete selected from device ($1)"
+],
+[
+"^مسح من الأجهزة المختارة \\((\\d+)\\)$",
+"Delete from selected devices ($1)"
+],
+[
+"^مسح «(.+?)» من (\\d+) جهاز بصمة؟$",
+"Delete «$1» from $2 fingerprint devices?"
+],
+[
+"^اتمسح (\\d+) من «(.+?)»$",
+"Deleted $1 from «$2»"
+],
+[
+"^(\\d+) مش موجودين على الجهاز$",
+"$1 not on the device"
+],
+[
+"^(\\d+) الجهاز رفض مسحهم$",
+"$1 refused by the device"
+],
+[
+"^اتبعت أمر مسح (\\d+) لـ«(.+?)»$",
+"Delete command for $1 sent to «$2»"
+],
+[
+"^هيتنفذ أول ما الجهاز يتصل بالبرنامج$",
+"It runs as soon as the device connects"
+],
+[
+"^(\\d+) مش في آخر قائمة بعتها الجهاز$",
+"$1 not in the last list from the device"
+],
+[
+"^الجهاز ده بيبعت قايمته للبرنامج\\. آخر قائمة وصلت: (.+)$",
+"This device sends its list to the program. Last list received: $1"
+],
+[
+"^المستخدمين على الجهاز — (.+)$",
+"Users on device — $1"
+],
+[
+"^تنبيه: منهم (\\d+) مدير للجهاز\\.$",
+"Warning: $1 of them are device admins."
+],
+[
+"^مش موجودين على الجهاز: (.+)$",
+"Not on the device: $1"
+],
 [
 "^البصمات \\((\\d+)\\)$",
 "Fingerprints ($1)"

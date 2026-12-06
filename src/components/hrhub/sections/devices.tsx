@@ -10,7 +10,8 @@ import { CrudPanel, FieldDef } from '@/components/hrhub/crud-panel';
 import { Button } from '@/components/ui/button';
 import { MiniTable, Notice, ResultDialog, StatTiles, useConfirm } from '@/components/hrhub/kit';
 import { toast } from 'sonner';
-import { PlugZap, Download, Wifi, WifiOff, CircleHelp, Network, Send, Camera, Upload } from 'lucide-react';
+import { PlugZap, Download, Wifi, WifiOff, CircleHelp, Network, Send, Camera, Upload, Users } from 'lucide-react';
+import { DeviceUsersDialog } from '@/components/hrhub/device-users-dialog';
 
 type Kind = 'zk-local' | 'zk-push' | 'actatek';
 
@@ -89,6 +90,7 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
   const [pullResult, setPullResult] = useState<PullResult | null>(null);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
+  const [usersOf, setUsersOf] = useState<{ id: string; name: string } | null>(null);
 
   const run = async <T,>(row: DeviceRow, op: 'test' | 'pull' | 'import' | 'upload', path: string, done: (r: T) => void, fallback: string) => {
     setBusy({ id: row.id, op });
@@ -141,6 +143,11 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
           }))) return;
           run<UploadResult>(r, 'upload', 'upload-users', (res) => { setUploadResult(res); toast.success(res.message); }, 'فشل رفع الموظفين');
         }, 'text-indigo-700')}
+        {k !== 'actatek' && (
+          <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" disabled={!!busy} onClick={(e) => { e.stopPropagation(); setUsersOf({ id: r.id, name: r.name }); }}>
+            <Users className="h-3.5 w-3.5" /> المستخدمين على الجهاز
+          </Button>
+        )}
       </div>
     );
   };
@@ -276,6 +283,7 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
         <p className="text-xs text-amber-700">الموظفون الجدد أضيفوا براتب 0 — أكمل الراتب والقسم وتاريخ التعيين ويوم الراحة من صفحة الموظفين قبل حساب الرواتب.</p>
       </ResultDialog>
       {confirmDialog}
+      {usersOf && <DeviceUsersDialog deviceId={usersOf.id} deviceName={usersOf.name} open onOpenChange={(o) => !o && setUsersOf(null)} canWrite={canWrite} />}
     </>
   );
 }

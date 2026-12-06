@@ -35,6 +35,7 @@ export async function saveUserRecords(sn: string, records: Rec[], fromDevice = t
 // فبنطلب القائمة الأول، ولما توصل (ونستنى 20 ثانية لو جت على دفعات) الرفع يكمل لوحده.
 const queryKey = (sn: string) => `adms:userquery:${sn}`;
 const listKey = (sn: string) => `adms:userlist:${sn}`;
+export const deviceUserListKey = listKey;
 const pendingKey = (sn: string) => `adms:pendingupload:${sn}`;
 const LIST_FRESH_MS = 30 * 60_000;
 const QUERY_WAIT_MS = 15 * 60_000;

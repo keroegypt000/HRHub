@@ -10,6 +10,7 @@
 //   Notice      → مربع رسالة ملون (نجاح / تنبيه / خطأ / معلومة)
 //   Section     → قسم بعنوان وأيقونة وشرح
 //   LockedBadge → شارة «مقفول» للبيانات اللي مينفعش تتعدل
+//   DangerZone  → منطقة حمرا منفصلة لعمليات المسح اللي مينفعش ترجع
 import { useCallback, useRef, useState } from 'react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
@@ -19,7 +20,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { Lock } from 'lucide-react';
+import { Lock, TriangleAlert } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 // ===== تأكيد =====
@@ -195,5 +196,16 @@ export function LockedBadge({ text = 'مقفول — مينفعش يتعدل' }:
       <Lock className="h-3 w-3" />
       {text}
     </span>
+  );
+}
+
+// ===== منطقة خطر (مسح نهائي) — دايمًا منفصلة عن باقي الأزرار ولونها أحمر =====
+export function DangerZone({ title, description, children }: { title: React.ReactNode; description?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="space-y-2 rounded-lg border-2 border-red-300 bg-red-50/60 p-3">
+      <p className="flex items-center gap-1.5 font-bold text-red-800"><TriangleAlert className="h-4 w-4" />{title}</p>
+      {description && <div className="text-xs leading-relaxed text-red-900/80">{description}</div>}
+      {children}
+    </div>
   );
 }
