@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import type { PickerEmployee } from '@/components/hrhub/employee-picker';
 import { EmployeeMultiPicker } from '@/components/hrhub/employee-multi-picker';
-import { CheckList, ToggleList, useConfirm } from '@/components/hrhub/kit';
+import { CheckList, Section, ToggleList, useConfirm } from '@/components/hrhub/kit';
 import { Download, Upload, RefreshCcw, ShieldCheck } from 'lucide-react';
 
 type Fields = { name: boolean; card: boolean; password: boolean; finger: boolean };
@@ -95,20 +95,17 @@ export function DeviceSyncDialog({ open, onOpenChange, employeeIds }: {
       <DialogContent dir="rtl" className="max-w-xl">
         <DialogHeader><DialogTitle>مزامنة مع أجهزة البصمة</DialogTitle></DialogHeader>
         <div className="space-y-4 text-sm">
-          <div className="space-y-1.5">
-            <p className="font-medium">الموظفين</p>
+          <Section title="الموظفين">
             <EmployeeMultiPicker employees={employees} value={picked1} onChange={setPicked1} all={all} onAllChange={setAll} maxHeight="10rem" />
-          </div>
-          <div className="space-y-1.5">
-            <p className="font-medium">الأجهزة</p>
+          </Section>
+          <Section title="الأجهزة">
             {!devices.length && <p className="text-xs text-muted-foreground">لا توجد أجهزة بصمة مفعلة — أضف الجهاز من صفحة «أجهزة البصمة».</p>}
             <CheckList columns={2} value={chosen} onChange={setChosen} items={devices.map((d) => ({
               id: d.id, label: d.name,
               end: <span className={`h-2 w-2 rounded-full ${d.status === 'online' ? 'bg-emerald-500' : 'bg-gray-300'}`} />,
             }))} />
-          </div>
-          <div className="space-y-1.5">
-            <p className="font-medium">البيانات اللي تتنقل</p>
+          </Section>
+          <Section title="البيانات اللي تتنقل">
             <ToggleList disabled={!!busy} onChange={(k, v) => setFields({ ...fields, [k]: v })} items={[
               { key: 'id', label: 'رقم الموظف (ID)', checked: true, locked: true, hint: 'دايمًا — بيه بنعرف الموظف' },
               { key: 'name', label: 'الاسم', checked: fields.name },
@@ -117,7 +114,7 @@ export function DeviceSyncDialog({ open, onOpenChange, employeeIds }: {
               { key: 'finger', label: 'بصمة الصباع', checked: fields.finger && fingerOk, locked: !fingerOk, hint: fingerOk ? '' : 'متاحة بين أجهزة الشبكة (4370) بس' },
               { key: 'face', label: 'الوجه', checked: false, locked: true, hint: 'لازم يتسجل على كل جهاز — كل موديل بيحفظه بطريقة مختلفة' },
             ]} />
-          </div>
+          </Section>
           <div className="grid gap-2 sm:grid-cols-3">
             <Button variant="outline" disabled={!!busy || !chosen.length || (!all && !picked1.length)} onClick={() => run('pull')} className="text-emerald-700">
               <Download className={`h-4 w-4 ${busy === 'pull' ? 'animate-pulse' : ''}`} /> سحب من البصمة

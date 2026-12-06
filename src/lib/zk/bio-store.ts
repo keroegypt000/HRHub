@@ -41,3 +41,14 @@ export async function saveBio(pin: string, patch: BioRecord): Promise<void> {
   const value = JSON.stringify(next);
   await db.setting.upsert({ where: { key: key(pin) }, update: { value }, create: { key: key(pin), value } });
 }
+
+/** تعديل الكارت/كلمة السر يدويًا من صفحة الموظف (القيمة الفاضية تمسحها من البرنامج بس — مش من الجهاز) */
+export async function setCredentials(pin: string, v: { card?: string; password?: string }): Promise<BioRecord> {
+  const cur = (await getBio(pin)) || {};
+  const next: BioRecord = { ...cur, updatedAt: new Date().toISOString() };
+  if (v.card !== undefined) { if (v.card) next.card = v.card; else delete next.card; }
+  if (v.password !== undefined) { if (v.password) next.password = v.password; else delete next.password; }
+  const value = JSON.stringify(next);
+  await db.setting.upsert({ where: { key: key(pin) }, update: { value }, create: { key: key(pin), value } });
+  return next;
+}

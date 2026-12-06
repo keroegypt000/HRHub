@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, fmtKWD, fmtDate, fmtTime, fmtMinutes } from '@/lib/client';
 import { StatusBadge } from '@/components/hrhub/common';
 import { MiniTable } from '@/components/hrhub/kit';
+import { EmployeeDevicePanel } from '@/components/hrhub/employee/employee-device-panel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -173,6 +174,7 @@ export function EmployeePage({ id, open, onClose, canWrite, companyName, account
               <TabsList className="flex-wrap h-auto">
                 <TabsTrigger value="info">البيانات والعقد</TabsTrigger>
                 <TabsTrigger value="attendance">الحضور</TabsTrigger>
+                <TabsTrigger value="device">البصمة والكارت</TabsTrigger>
                 <TabsTrigger value="leaves">الإجازات ({e.leaveRequests.length})</TabsTrigger>
                 <TabsTrigger value="payroll">الرواتب ({e.payslips.length})</TabsTrigger>
                 <TabsTrigger value="requests">الطلبات والسلف</TabsTrigger>
@@ -237,6 +239,10 @@ export function EmployeePage({ id, open, onClose, canWrite, companyName, account
                     { header: 'خروج مبكر/عجز', cell: (d) => d.earlyMinutes ? `${d.earlyMinutes} د` : '—', className: 'tabular' },
                     { header: 'إضافي', cell: (d) => d.otMinutes ? fmtMinutes(d.otMinutes) : '—', className: 'tabular' },
                   ]} />
+              </TabsContent>
+
+              <TabsContent value="device" className="pt-3">
+                <EmployeeDevicePanel employeeId={e.id} canWrite={canWrite} />
               </TabsContent>
 
               <TabsContent value="leaves" className="pt-3 space-y-2">

@@ -8,6 +8,8 @@
 //   ToggleList  → قائمة مفاتيح تشغيل/إيقاف (البيانات اللي تتنقل، إعدادات)
 //   ResultDialog→ نافذة نتيجة عملية (عنوان + محتوى + زر «تم»)
 //   Notice      → مربع رسالة ملون (نجاح / تنبيه / خطأ / معلومة)
+//   Section     → قسم بعنوان وأيقونة وشرح
+//   LockedBadge → شارة «مقفول» للبيانات اللي مينفعش تتعدل
 import { useCallback, useRef, useState } from 'react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
@@ -17,6 +19,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 // ===== تأكيد =====
@@ -166,5 +169,31 @@ export function Notice({ tone = 'info', icon, children, className }: {
       {icon && <span className="mt-0.5 shrink-0 [&>svg]:h-4 [&>svg]:w-4">{icon}</span>}
       <div className="flex-1">{children}</div>
     </div>
+  );
+}
+
+// ===== قسم بعنوان =====
+export function Section({ title, icon, hint, end, children, className }: {
+  title: React.ReactNode; icon?: React.ReactNode; hint?: React.ReactNode; end?: React.ReactNode; children: React.ReactNode; className?: string;
+}) {
+  return (
+    <div className={cn('space-y-1.5', className)}>
+      <div className="flex items-center gap-2">
+        <p className="flex flex-1 items-center gap-1.5 font-medium [&>svg]:h-4 [&>svg]:w-4 [&>svg]:text-muted-foreground">{icon}{title}</p>
+        {end}
+      </div>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {children}
+    </div>
+  );
+}
+
+// ===== شارة «مقفول» للبيانات اللي مينفعش تتعدل =====
+export function LockedBadge({ text = 'مقفول — مينفعش يتعدل' }: { text?: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground">
+      <Lock className="h-3 w-3" />
+      {text}
+    </span>
   );
 }
