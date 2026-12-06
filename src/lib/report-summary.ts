@@ -108,15 +108,16 @@ export function groupByEmployee(headers: string[], rows: Cell[][]): { row: Cell[
   const key = (r: Cell[]) => `${r[ec.code] ?? ''}|${r[ec.name]}`;
   const groups = new Map<string, Cell[][]>();
   for (const r of rows) { const k = key(r); if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(r); }
-  // داخل كل موظف: ترتيب تصاعدي حسب التاريخ ثم الوقت
+  // داخل كل موظف: الأيام الأحدث فوق، وداخل اليوم الواحد بترتيب الوقت
   const dateCol = headers.findIndex((x) => x === 'التاريخ');
   const timeCol = headers.findIndex((x) => x === 'الوقت');
   const seqCol = headers.findIndex((x) => x === 'م');
   if (seqCol >= 0) {
     for (const g of groups.values()) g.sort((a, b) => Number(a[seqCol]) - Number(b[seqCol]));
   } else if (dateCol >= 0) {
-    const k = (r: Cell[]) => `${r[dateCol] ?? ''} ${timeCol >= 0 ? r[timeCol] ?? '' : ''}`;
-    for (const g of groups.values()) g.sort((a, b) => k(a).localeCompare(k(b)));
+    const d = (r: Cell[]) => String(r[dateCol] ?? '');
+    const t = (r: Cell[]) => (timeCol >= 0 ? String(r[timeCol] ?? '') : '');
+    for (const g of groups.values()) g.sort((a, b) => (d(a) !== d(b) ? d(b).localeCompare(d(a)) : t(a).localeCompare(t(b))));
   }
   const out: { row: Cell[]; subtotal: boolean }[] = [];
   for (const [, g] of groups) {

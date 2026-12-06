@@ -21,6 +21,22 @@ export function inferPunchTypes(times: Date[]): string[] {
   return labels;
 }
 
+/**
+ * ترتيب العرض في التقارير: كل موظف على حدة (حسب الرقم)، والأيام الأحدث فوق،
+ * وداخل اليوم الواحد بترتيب الوقت (الدخول ثم الخروج) حتى تُقرأ الحركات بشكل طبيعي.
+ */
+export function newestDaysFirst<T extends { punchTime: Date }>(
+  logs: T[], codeOf: (l: T) => string, dayKey: (d: Date) => string,
+): T[] {
+  return [...logs].sort((a, b) => {
+    const ca = codeOf(a), cb = codeOf(b);
+    if (ca !== cb) return ca.localeCompare(cb, 'en', { numeric: true });
+    const da = dayKey(a.punchTime), db = dayKey(b.punchTime);
+    if (da !== db) return da < db ? 1 : -1;
+    return a.punchTime.getTime() - b.punchTime.getTime();
+  });
+}
+
 /** يطبق التسمية على قائمة سجلات (لكل موظف ولكل يوم) */
 export function labelLogs<T extends { punchTime: Date; employeeId?: string | null; pin?: string }>(
   logs: T[], dayKey: (d: Date) => string,

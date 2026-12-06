@@ -4,7 +4,7 @@ import { requireRead, ok, handle, HttpError } from '@/lib/api';
 import { getSettings } from '@/lib/settings';
 import { kuwaitMidnight, monthDayKeys, dateKey, weekdayIndex, hmToMinutes, fmtTime } from '@/lib/time';
 import { effectiveWorkDays } from '@/lib/workweek';
-import { labelLogs } from '@/lib/punch-types';
+import { labelLogs, newestDaysFirst } from '@/lib/punch-types';
 import { ensureComputed } from '@/lib/attendance-fill';
 
 const DAYS_AR = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -359,7 +359,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ type: strin
           },
           period: `${startKey} → ${endKey}`,
           columns: ['التاريخ', 'اليوم', 'الوردية', 'الدخول', 'الخروج', 'ساعات الوردية', 'إجمالي الساعات', 'ساعات العمل', 'عادي Regular (س)', 'تأخير (د)', 'خروج مبكر / عجز (د)', 'غياب', 'إضافي عادي', 'إجمالي الإضافي', 'إضافي راحة (س)', 'إضافي عطلة (س)', 'إجازة', 'الحالة', 'استثناء'],
-          rows: out,
+          rows: out.reverse(), // الأيام الأحدث فوق
           statistics: {
             dutyHours: hm(stats.dutyMin), workedHours: hm(stats.workedMin), regularHours: (stats.regularMin / 60).toFixed(1),
             otTotal: hm(stats.otNormal + stats.otWeekend + stats.otHoliday),
@@ -381,14 +381,15 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ type: strin
             ...(Object.keys(empWhere).length ? { employee: empWhere } : { employeeId: { not: null } }),
           },
           include: { employee: { select: { code: true, name: true } }, device: { select: { name: true, model: true, ipAddress: true, lastIp: true } } },
-          orderBy: [{ employee: { code: 'asc' } }, { punchTime: 'asc' }],
+          // الأحدث أولًا عند الجلب حتى لو تجاوز الحد تُحذف الحركات الأقدم وليست الأحدث
+          orderBy: [{ punchTime: 'desc' }],
           take: 5000,
         });
         const serial = new Map<string, number>();
         const kinds = labelLogs(logs, dateKey);
         return ok({
           columns: ['م', 'رقم الموظف', 'الاسم', 'التاريخ', 'اليوم', 'وقت الحركة', 'نوع العملية', 'الصورة', 'وصف الجهاز', 'عنوان الشبكة'],
-          rows: logs.map((l) => {
+          rows: newestDaysFirst(logs, (l) => l.employee?.code || l.pin, dateKey).map((l) => {
             const code = l.employee?.code || l.pin;
             serial.set(code, (serial.get(code) || 0) + 1);
             return [
@@ -415,13 +416,15 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ type: strin
             employee: { select: { id: true, code: true, name: true, department: { select: { name: true } }, company: { select: { name: true } } } },
             device: { select: { name: true, model: true, ipAddress: true, lastIp: true } },
           },
-          orderBy: [{ employee: { code: 'asc' } }, { punchTime: 'asc' }],
+          // الأحدث أولًا عند الجلب حتى لو تجاوز الحد تُحذف الحركات الأقدم وليست الأحدث
+          orderBy: [{ punchTime: 'desc' }],
           take: 20000,
         });
         const kinds = labelLogs(logs, dateKey);
         // مجموع الساعات لكل موظف في كل يوم = وقت «الخروج» (آخر بصمة غير مكررة) − وقت «الدخول» (أول بصمة)
         const span = new Map<string, { inT?: number; outT?: number; outId?: string }>();
-        for (const l of logs) {
+        const chrono = [...logs].sort((a, b) => a.punchTime.getTime() - b.punchTime.getTime());
+        for (const l of chrono) {
           const k = `${l.employeeId}|${dateKey(l.punchTime)}`;
           if (!span.has(k)) span.set(k, {});
           const v = span.get(k)!;
@@ -430,7 +433,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ type: strin
           if (kind === 'خروج') { v.outT = l.punchTime.getTime(); v.outId = l.id; }
         }
         const minutesOf = (k: string) => { const v = span.get(k); return v?.inT !== undefined && v.outT !== undefined ? Math.round((v.outT - v.inT) / 60000) : 0; };
-        const rows = logs.map((l) => {
+        const rows = newestDaysFirst(logs, (l) => l.employee?.code || l.pin, dateKey).map((l) => {
           const k = `${l.employeeId}|${dateKey(l.punchTime)}`;
           const isLast = span.get(k)?.outId === l.id;
           return {
