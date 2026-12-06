@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
+import { MiniTable, useConfirm } from '@/components/hrhub/kit';
 import { Search, UserMinus, UserPlus, Users } from 'lucide-react';
 
 interface Emp {
@@ -32,6 +33,7 @@ export function ShiftMembersDialog({ shiftId, shiftName, onClose, canWrite }: {
   const [fromDate, setFromDate] = useState(todayKey());
   const [wholeHistory, setWholeHistory] = useState(true);
   const [saving, setSaving] = useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
 
   const load = useCallback(() => {
     api<{ members: Emp[]; employees: Emp[] }>(`/api/shifts/${shiftId}/members`)
@@ -116,32 +118,19 @@ export function ShiftMembersDialog({ shiftId, shiftName, onClose, canWrite }: {
         </div>
 
         {!data ? <p className="py-8 text-center text-sm text-muted-foreground">جارٍ التحميل...</p> : tab === 'members' ? (
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
-            {!data.members.length ? (
-              <p className="p-6 text-center text-sm text-muted-foreground">لا يوجد موظفون على هذه الوردية — اضغط «إضافة موظفين»</p>
-            ) : (
-              <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-muted/80"><tr className="text-right">
-                  <th className="p-2">الموظف</th><th className="p-2">القسم</th><th className="p-2">من تاريخ</th><th className="p-2" />
-                </tr></thead>
-                <tbody>
-                  {data.members.map((e) => (
-                    <tr key={e.id} className="border-t">
-                      <td className="p-2"><p className="font-medium">{e.name}</p><p className="text-xs text-muted-foreground tabular">{e.code}</p></td>
-                      <td className="p-2 text-muted-foreground">{e.department?.name || '—'}</td>
-                      <td className="p-2 tabular text-xs">{e.currentShift ? fmtDate(e.currentShift.fromDate) : '—'}</td>
-                      <td className="p-2 text-left">
-                        {canWrite && (
-                          <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs text-red-600" onClick={() => remove(e)}>
-                            <UserMinus className="h-3.5 w-3.5" /> إخراج
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <MiniTable size="sm" maxHeight="none" rows={data.members} rowKey={(e) => e.id}
+              empty="لا يوجد موظفون على هذه الوردية — اضغط «إضافة موظفين»"
+              columns={[
+                { header: 'الموظف', cell: (e) => <><p className="font-medium">{e.name}</p><p className="text-xs text-muted-foreground tabular">{e.code}</p></> },
+                { header: 'القسم', cell: (e) => e.department?.name || '—', className: 'text-muted-foreground' },
+                { header: 'من تاريخ', cell: (e) => e.currentShift ? fmtDate(e.currentShift.fromDate) : '—', className: 'tabular text-xs' },
+                { header: '', className: 'text-left', cell: (e) => canWrite && (
+                  <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs text-red-600" onClick={() => remove(e)}>
+                    <UserMinus className="h-3.5 w-3.5" /> إخراج
+                  </Button>
+                ) },
+              ]} />
           </div>
         ) : (
           <>
@@ -205,7 +194,9 @@ export function ShiftMembersDialog({ shiftId, shiftName, onClose, canWrite }: {
           <Button variant="outline" onClick={onClose}>إغلاق</Button>
           {tab === 'members' && canWrite && !!data?.members.length && (
             <Button variant="outline" className="text-emerald-700 border-emerald-300" disabled={saving}
-              onClick={() => { if (confirm(`تطبيق هذه الوردية على كامل السجل السابق لـ ${data.members.length} موظف؟ ستُلغى ورديّاتهم السابقة ويُعاد احتساب حضورهم بالكامل عليها.`)) save(data.members.map((m) => m.id), true); }}>
+              onClick={async () => {
+                if (await confirm({ title: `تطبيق هذه الوردية على كامل السجل السابق لـ ${data.members.length} موظف؟`, description: 'ستُلغى ورديّاتهم السابقة ويُعاد احتساب حضورهم بالكامل عليها.', confirmText: 'تطبيق' })) save(data.members.map((m) => m.id), true);
+              }}>
               تطبيق على كل السجل السابق ({data.members.length})
             </Button>
           )}
@@ -215,6 +206,7 @@ export function ShiftMembersDialog({ shiftId, shiftName, onClose, canWrite }: {
             </Button>
           )}
         </DialogFooter>
+        {confirmDialog}
       </DialogContent>
     </Dialog>
   );

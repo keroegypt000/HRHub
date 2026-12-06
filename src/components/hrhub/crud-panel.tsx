@@ -73,13 +73,18 @@ export interface CrudPanelProps<T extends { id: string }> {
   detailsTitle?: (row: T) => React.ReactNode;
   /** محتوى إضافي داخل نافذة التفاصيل */
   detailsExtra?: (row: T) => React.ReactNode;
+  /** إجراءات على الصفوف المختارة بالمربعات (تظهر في شريط «تم اختيار N») */
+  bulkActions?: (selected: T[], clear: () => void) => React.ReactNode;
 }
 
 export function CrudPanel<T extends { id: string }>({
   entityPath, entityLabel, title, subtitle, columns, fields, canWrite,
   extraActions, defaultValues = {}, loadOptions, rowToForm, filtersBar, filterRows, searchPlaceholder, rowActions, onFieldChange,
-  onRowClick, detailsTitle, detailsExtra,
+  onRowClick, detailsTitle, detailsExtra, bulkActions,
 }: CrudPanelProps<T>) {
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [viewing, setViewing] = useState<T | null>(null);
   const [rows, setRows] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
@@ -98,6 +103,7 @@ export function CrudPanel<T extends { id: string }>({
       if (search) params.set('search', search);
       const data = await api<{ rows: T[] }>(`${entityPath}?${params}`);
       setRows(data.rows);
+      setSelectedIds((cur) => cur.filter((id) => data.rows.some((r) => r.id === id)));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'فشل التحميل');
     } finally {
@@ -183,6 +189,47 @@ export function CrudPanel<T extends { id: string }>({
     }
   };
 
+  /** حذف المختار: نفس تأكيد الحذف، سجل بسجل */
+  const doBulkDelete = async () => {
+    setBulkDeleting(false); setBulkBusy(true);
+    let ok = 0; const failed: string[] = [];
+    for (const id of selectedIds) {
+      try { await api(`${entityPath}/${id}`, { method: 'DELETE' }); ok++; }
+      catch (e) { failed.push(e instanceof Error ? e.message : id); }
+    }
+    setBulkBusy(false);
+    if (ok) toast.success(`تم حذف ${ok} ${entityLabel}`);
+    if (failed.length) toast.error(`تعذر حذف ${failed.length}: ${[...new Set(failed)].slice(0, 2).join('، ')}`);
+    setSelectedIds([]);
+    load();
+  };
+
+  /** تصدير المختار لملف Excel (نفس محرك تصدير التقارير) */
+  const exportSelected = async (list: T[]) => {
+    setBulkBusy(true);
+    try {
+      const cols = columns.filter((c) => !isActionColumn(c));
+      const { buildReportXlsx } = await import('@/lib/report-xlsx');
+      const { nodeText } = await import('@/lib/node-text');
+      const buf = await buildReportXlsx({
+        title, filters: `${list.length} ${entityLabel}`, headers: cols.map((c) => c.header),
+        rows: list.map((r) => cols.map((c) => {
+          const t = nodeText(cellValue(c, r));
+          if (t) return t;
+          const v = (r as Record<string, unknown>)[c.key];
+          return v === null || v === undefined || typeof v === 'object' ? '—' : String(v);
+        })),
+        fetchImage: async () => null,
+      });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = `${title}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      a.click();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذر التصدير');
+    } finally { setBulkBusy(false); }
+  };
+
   const setVal = (key: string, v: unknown) => {
     setForm((f) => ({ ...f, [key]: v }));
     if (onFieldChange) {
@@ -254,7 +301,28 @@ export function CrudPanel<T extends { id: string }>({
         {filtersBar}
       </div>
 
+      {selectedIds.length > 0 && (() => {
+        const picked = rows.filter((r) => selectedIds.includes(r.id));
+        const clear = () => setSelectedIds([]);
+        return (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+            <span className="font-medium">تم اختيار {picked.length}</span>
+            {bulkActions?.(picked, clear)}
+            <Button variant="outline" size="sm" disabled={bulkBusy} onClick={() => exportSelected(picked)}>
+              <Download className="h-4 w-4" /> تصدير Excel
+            </Button>
+            {canWrite && (
+              <Button variant="outline" size="sm" className="text-red-600" disabled={bulkBusy} onClick={() => setBulkDeleting(true)}>
+                <Trash2 className="h-4 w-4" /> حذف
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={clear}>إلغاء الاختيار</Button>
+          </div>
+        );
+      })()}
+
       <DataTable
+        selection={{ selected: selectedIds, onChange: setSelectedIds }}
         filters={filtersBar ? false : { search: false }}
         columns={canWrite ? [
           ...columns,
@@ -385,6 +453,22 @@ export function CrudPanel<T extends { id: string }>({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* تأكيد حذف المختار */}
+      <AlertDialog open={bulkDeleting} onOpenChange={setBulkDeleting}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>تأكيد حذف {selectedIds.length} {entityLabel}</AlertDialogTitle>
+            <AlertDialogDescription>
+              هل أنت متأكد من حذف السجلات المختارة ({selectedIds.length})؟ لا يمكن التراجع، وستُسجل كل عملية في سجل التدقيق مع إنشاء نقطة استعادة.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>إلغاء</AlertDialogCancel>
+            <AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={doBulkDelete}>حذف {selectedIds.length}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* تأكيد الحذف */}
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>

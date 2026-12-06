@@ -9,6 +9,10 @@ import { ChevronRight, ChevronLeft, Inbox } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { RecordDetails, rowEmployeeId, DetailItem } from '@/components/hrhub/record-details';
 import { useTableFilters, FilterOptions } from '@/components/hrhub/table-filters';
+import { Checkbox } from '@/components/ui/checkbox';
+
+/** اختيار صفوف بمربعات (موحد لكل جداول البرنامج) */
+export interface RowSelection { selected: string[]; onChange: (ids: string[]) => void }
 
 /** أعمدة الأزرار (إجراءات) لا تُعرض كحقول بل كأزرار أسفل نافذة التفاصيل */
 export function isActionColumn<T>(c: Column<T>): boolean {
@@ -45,7 +49,7 @@ export interface Column<T> {
 
 export function DataTable<T extends { id: string }>({
   columns, rows, loading, page, total, limit, onPage, emptyText, onRowClick, maxBodyHeight = '60vh',
-  details = true, detailsTitle, detailsExtra, filters = true,
+  details = true, detailsTitle, detailsExtra, filters = true, selection,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -64,6 +68,8 @@ export function DataTable<T extends { id: string }>({
   detailsExtra?: (row: T) => React.ReactNode;
   /** شريط الفلاتر الموحد (بحث/فترة/قسم/موظف) — false لإخفائه أو تحديد ما يظهر */
   filters?: boolean | FilterOptions;
+  /** مربعات اختيار للصفوف (اختيار موظف أو أكثر لتطبيق إجراء عليهم) */
+  selection?: RowSelection;
 }) {
   const [viewing, setViewing] = useState<T | null>(null);
   const allRows = rows;
@@ -111,6 +117,15 @@ export function DataTable<T extends { id: string }>({
     );
   }
   const totalPages = page && total && limit ? Math.max(1, Math.ceil(total / limit)) : 1;
+  const sel = new Set(selection?.selected || []);
+  const visibleIds = rows.map((r) => r.id);
+  const allOn = visibleIds.length > 0 && visibleIds.every((id) => sel.has(id));
+  const someOn = !allOn && visibleIds.some((id) => sel.has(id));
+  const toggle = (id: string, on: boolean) => selection?.onChange(on ? [...sel, id] : [...sel].filter((x) => x !== id));
+  const toggleAll = (on: boolean) => selection?.onChange(on ? [...new Set([...sel, ...visibleIds])] : [...sel].filter((x) => !visibleIds.includes(x)));
+  const box = (row: T) => (
+    <Checkbox checked={sel.has(row.id)} onCheckedChange={(v) => toggle(row.id, v === true)} aria-label="اختيار" />
+  );
 
   return (
     <div className="space-y-3">
@@ -120,6 +135,11 @@ export function DataTable<T extends { id: string }>({
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-muted/80 backdrop-blur z-10">
             <tr className="text-right">
+              {selection && (
+                <th className="w-10 px-3 py-2.5">
+                  <Checkbox checked={allOn ? true : someOn ? 'indeterminate' : false} onCheckedChange={(v) => toggleAll(v === true)} aria-label="اختيار الكل" />
+                </th>
+              )}
               {columns.map((c) => (
                 <th key={c.key} className={cn('px-3 py-2.5 font-semibold whitespace-nowrap', c.className)}>
                   {c.header}
@@ -132,8 +152,9 @@ export function DataTable<T extends { id: string }>({
               <tr
                 key={row.id}
                 onClick={(e) => click(e, row)}
-                className={cn('border-t transition-colors hover:bg-muted/40', handleClick && 'cursor-pointer')}
+                className={cn('border-t transition-colors hover:bg-muted/40', handleClick && 'cursor-pointer', sel.has(row.id) && 'bg-primary/5')}
               >
+                {selection && <td className="w-10 px-3 py-2.5">{box(row)}</td>}
                 {columns.map((c) => (
                   <td key={c.key} className={cn('px-3 py-2.5 whitespace-nowrap', c.className)}>
                     {cellValue(c, row)}
@@ -145,14 +166,20 @@ export function DataTable<T extends { id: string }>({
         </table>
       </div>
 
+      {selection && (
+        <div className="md:hidden flex items-center gap-2 text-sm">
+          <Checkbox checked={allOn ? true : someOn ? 'indeterminate' : false} onCheckedChange={(v) => toggleAll(v === true)} /> اختيار الكل
+        </div>
+      )}
       {/* بطاقات الموبايل */}
       <div className="md:hidden space-y-2">
         {rows.map((row) => (
           <div
             key={row.id}
             onClick={(e) => click(e, row)}
-            className={cn('rounded-lg border p-3 space-y-1.5', handleClick && 'cursor-pointer active:bg-muted/40')}
+            className={cn('rounded-lg border p-3 space-y-1.5', handleClick && 'cursor-pointer active:bg-muted/40', sel.has(row.id) && 'border-primary/50 bg-primary/5')}
           >
+            {selection && <div className="flex items-center gap-2 text-xs text-muted-foreground">{box(row)} اختيار</div>}
             {columns
               .filter((c) => !c.hideOnMobile)
               .slice(0, 6)

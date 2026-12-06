@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 import { Download, Link2, RefreshCcw, Plus, Fingerprint, XCircle, Usb, Upload, ShieldCheck } from 'lucide-react';
 import { AttendanceExceptionDialog } from '@/components/hrhub/attendance-exception';
 import { downloadFile } from '@/lib/client';
+import { useConfirm } from '@/components/hrhub/kit';
 
 interface LogRow extends Record<string, unknown> {
   id: string; sn: string; pin: string; punchTime: string; status: number; verify: number;
@@ -56,6 +57,7 @@ export function AttendanceLogsSection({ canWrite, isAdmin }: { canWrite: boolean
   const [usbBusy, setUsbBusy] = useState(false);
   interface UsbResult { imported: number; failed: number; totalLines: number; deviceSn: string; daysRecomputed: number; pinUnknown: number; message: string; results: { row: number; ok: boolean; message: string }[] }
   const [usbResult, setUsbResult] = useState<UsbResult | null>(null);
+  const { confirm, dialog: confirmDialog } = useConfirm();
 
   const importUsb = async (file: File) => {
     setUsbBusy(true);
@@ -167,7 +169,7 @@ export function AttendanceLogsSection({ canWrite, isAdmin }: { canWrite: boolean
           )}
           {isAdmin && (
             <Button variant="ghost" size="icon" className="h-7 w-7 text-red-600" title="حذف سجل خام (مدير فقط)"
-              onClick={() => { if (confirm('حذف سجل خام نهائيًا؟ يُسمح للمدير فقط ويُسجل في التدقيق.')) deleteLog(r.id); }}>
+              onClick={async () => { if (await confirm({ title: 'حذف سجل خام نهائيًا؟', description: 'يُسمح للمدير فقط ويُسجل في التدقيق.', confirmText: 'حذف', danger: true })) deleteLog(r.id); }}>
               <XCircle className="h-3.5 w-3.5" />
             </Button>
           )}
@@ -315,6 +317,7 @@ export function AttendanceLogsSection({ canWrite, isAdmin }: { canWrite: boolean
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </div>
   );
 }

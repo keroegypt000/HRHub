@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, fmtKWD, fmtDate, fmtDateTime, LEDGER_AR, LEDGER_COLORS } from '@/lib/client';
 import { DataTable, Column } from '@/components/hrhub/data-table';
 import { PageHeader, StatusBadge } from '@/components/hrhub/common';
+import { MiniTable } from '@/components/hrhub/kit';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -388,43 +389,35 @@ export function PayrollSection({ canWrite, role, companyName }: { canWrite: bool
                 )}
               </div>
 
-              <table className="w-full text-sm border rounded-lg overflow-hidden">
-                <thead><tr className="bg-muted/60 text-right"><th className="p-2">البند</th><th>النوع</th><th>المبلغ (د.ك)</th><th>المصدر / المعادلة</th>{canEditSlip && <th className="w-16"></th>}</tr></thead>
-                <tbody>
-                  {(viewSlip.items || []).map((it) => (
-                    <tr key={it.id} className="border-t">
-                      <td className="p-2 font-medium">
-                        {it.name}
-                        {it.source === 'manual' && (
-                          <Badge variant="outline" className="ms-1.5 bg-amber-50 text-amber-700 border-amber-200 text-[10px] py-0" title={it.editedBy ? `بواسطة ${it.editedBy}` : ''}>يدوي</Badge>
-                        )}
-                      </td>
-                      <td><StatusBadge status={it.type} /></td>
-                      <td className="tabular">{fmtKWD(it.amount)}</td>
-                      <td className="text-xs text-muted-foreground">{it.note || '—'}</td>
-                      {canEditSlip && (
-                        <td className="p-1">
-                          <div className="flex gap-0.5">
-                            <Button size="icon" variant="ghost" className="h-6 w-6" title="تعديل البند" onClick={() => openEditItem(it)}>
-                              <Pencil className="h-3 w-3" />
-                            </Button>
-                            <Button size="icon" variant="ghost" className="h-6 w-6 text-red-600" title="حذف البند" onClick={() => setDeleteItem(it)}>
-                              <Trash2 className="h-3 w-3" />
-                            </Button>
-                          </div>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot>
+              <MiniTable size="sm" maxHeight="none" rows={viewSlip.items || []} rowKey={(it) => it.id} empty="لا توجد بنود"
+                columns={[
+                  { header: 'البند', className: 'font-medium', cell: (it) => <>
+                    {it.name}
+                    {it.source === 'manual' && (
+                      <Badge variant="outline" className="ms-1.5 bg-amber-50 text-amber-700 border-amber-200 text-[10px] py-0" title={it.editedBy ? `بواسطة ${it.editedBy}` : ''}>يدوي</Badge>
+                    )}
+                  </> },
+                  { header: 'النوع', cell: (it) => <StatusBadge status={it.type} /> },
+                  { header: 'المبلغ (د.ك)', cell: (it) => fmtKWD(it.amount), className: 'tabular' },
+                  { header: 'المصدر / المعادلة', cell: (it) => it.note || '—', className: 'text-xs text-muted-foreground' },
+                  ...(canEditSlip ? [{ header: '', headClassName: 'w-16', className: 'p-1', cell: (it: NonNullable<typeof viewSlip.items>[number]) => (
+                    <div className="flex gap-0.5">
+                      <Button size="icon" variant="ghost" className="h-6 w-6" title="تعديل البند" onClick={() => openEditItem(it)}>
+                        <Pencil className="h-3 w-3" />
+                      </Button>
+                      <Button size="icon" variant="ghost" className="h-6 w-6 text-red-600" title="حذف البند" onClick={() => setDeleteItem(it)}>
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  ) }] : []),
+                ]}
+                footer={
                   <tr className="bg-emerald-600 text-white font-extrabold">
                     <td className="p-2.5" colSpan={2}>صافي الراتب</td>
                     <td className="tabular p-2.5">{fmtKWD(viewSlip.netPay)} د.ك</td>
                     <td className="text-xs p-2.5" colSpan={canEditSlip ? 2 : 1}>تُطبع بالتفقيط العربي</td>
                   </tr>
-                </tfoot>
-              </table>
+                } />
 
               {!canEditSlip && canWrite && (
                 <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">

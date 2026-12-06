@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, fmtKWD, fmtDate, fmtTime, fmtMinutes } from '@/lib/client';
 import { StatusBadge } from '@/components/hrhub/common';
+import { MiniTable } from '@/components/hrhub/kit';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -223,27 +224,19 @@ export function EmployeePage({ id, open, onClose, canWrite, companyName, account
                     حاضر {s!.present} · متأخر {s!.late} · غائب {s!.absent} · إجازة {s!.leave} · بصمة ناقصة {s!.missedPunch} · ساعات العمل {fmtMinutes(s!.workedMinutes)}
                   </span>
                 </div>
-                <div className="rounded-xl border overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead><tr className="text-right text-xs text-muted-foreground border-b bg-muted/40">
-                      <th className="p-2">التاريخ</th><th>الحالة</th><th>دخول</th><th>خروج</th><th>العمل</th><th>تأخير</th><th>خروج مبكر/عجز</th><th>إضافي</th>
-                    </tr></thead>
-                    <tbody>
-                      {data.attendance.map((d) => (
-                        <tr key={d.date} className={cn('border-b last:border-0', d.status === 'absent' && 'bg-red-50', d.status === 'missed_punch' && 'bg-amber-50')}>
-                          <td className="p-2 tabular">{fmtDate(d.date)}</td>
-                          <td><StatusBadge status={d.status} /></td>
-                          <td className="tabular">{fmtTime(d.firstIn)}</td><td className="tabular">{fmtTime(d.lastOut)}</td>
-                          <td className="tabular">{d.workedMinutes ? fmtMinutes(d.workedMinutes) : '—'}</td>
-                          <td className="tabular">{d.lateMinutes ? `${d.lateMinutes} د` : '—'}</td>
-                          <td className="tabular">{d.earlyMinutes ? `${d.earlyMinutes} د` : '—'}</td>
-                          <td className="tabular">{d.otMinutes ? fmtMinutes(d.otMinutes) : '—'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {data.attendance.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">لا يوجد حضور محسوب لهذا الشهر</p>}
-                </div>
+                <MiniTable size="sm" maxHeight="none" rows={data.attendance} rowKey={(d) => d.date}
+                  empty="لا يوجد حضور محسوب لهذا الشهر"
+                  rowClassName={(d) => cn(d.status === 'absent' && 'bg-red-50', d.status === 'missed_punch' && 'bg-amber-50')}
+                  columns={[
+                    { header: 'التاريخ', cell: (d) => fmtDate(d.date), className: 'tabular' },
+                    { header: 'الحالة', cell: (d) => <StatusBadge status={d.status} /> },
+                    { header: 'دخول', cell: (d) => fmtTime(d.firstIn), className: 'tabular' },
+                    { header: 'خروج', cell: (d) => fmtTime(d.lastOut), className: 'tabular' },
+                    { header: 'العمل', cell: (d) => d.workedMinutes ? fmtMinutes(d.workedMinutes) : '—', className: 'tabular' },
+                    { header: 'تأخير', cell: (d) => d.lateMinutes ? `${d.lateMinutes} د` : '—', className: 'tabular' },
+                    { header: 'خروج مبكر/عجز', cell: (d) => d.earlyMinutes ? `${d.earlyMinutes} د` : '—', className: 'tabular' },
+                    { header: 'إضافي', cell: (d) => d.otMinutes ? fmtMinutes(d.otMinutes) : '—', className: 'tabular' },
+                  ]} />
               </TabsContent>
 
               <TabsContent value="leaves" className="pt-3 space-y-2">

@@ -1,14 +1,15 @@
 'use client';
 
 // مزامنة الموظفين مع أجهزة البصمة من صفحة الموظفين: سحب من البصمة / رفع للبصمة / مزامنة (الاتنين)
-// لكل الموظفين أو لموظف واحد. البصمة والوجه والكارت على الجهاز لا تُمسح أبدًا:
+// لكل الموظفين أو لموظف أو أكثر (مربعات اختيار). البصمة والوجه والكارت على الجهاز لا تُمسح أبدًا:
 // الرفع يضيف الجديد ويعدّل الاسم فقط، والسحب يقرأ من الجهاز بدون ما يغيّر فيه حاجة.
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { EmployeePicker, type PickerEmployee } from '@/components/hrhub/employee-picker';
-import { Switch } from '@/components/ui/switch';
+import type { PickerEmployee } from '@/components/hrhub/employee-picker';
+import { EmployeeMultiPicker } from '@/components/hrhub/employee-multi-picker';
+import { CheckList, ToggleList, useConfirm } from '@/components/hrhub/kit';
 import { Download, Upload, RefreshCcw, ShieldCheck } from 'lucide-react';
 
 type Fields = { name: boolean; card: boolean; password: boolean; finger: boolean };
@@ -17,35 +18,38 @@ interface DeviceRow { id: string; name: string; vendor?: string; mode?: string; 
 interface Line { device: string; ok: boolean; text: string }
 type Op = 'pull' | 'upload' | 'sync';
 
-export function DeviceSyncDialog({ open, onOpenChange, employee }: {
+export function DeviceSyncDialog({ open, onOpenChange, employeeIds }: {
   open: boolean; onOpenChange: (o: boolean) => void;
-  /** موظف محدد (من صف الجدول) — بدونه يختار المستخدم الكل أو موظف */
-  employee?: { id: string; name: string; code: string } | null;
+  /** الموظفين المختارين من الجدول (فاضي = كل الموظفين) — يقدر يعدّل الاختيار جوه الشاشة */
+  employeeIds?: string[];
 }) {
   const [devices, setDevices] = useState<DeviceRow[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [employees, setEmployees] = useState<PickerEmployee[]>([]);
-  const [who, setWho] = useState<string>('all');
+  const [all, setAll] = useState(true);
+  const [picked1, setPicked1] = useState<string[]>([]);
   const [busy, setBusy] = useState<Op | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [fields, setFields] = useState<Fields>({ name: true, card: true, password: true, finger: true });
+  const { confirm, dialog } = useConfirm();
 
   useEffect(() => {
     if (!open) return;
     setLines([]);
-    setWho(employee?.id || 'all');
+    setAll(!employeeIds?.length);
+    setPicked1(employeeIds || []);
     api<{ rows: DeviceRow[] }>('/api/devices').then((r) => {
       const list = (r.rows || []).filter((d) => d.enabled !== false && (d.vendor === 'zkteco' || d.vendor === 'actatek'));
       setDevices(list);
       setChosen(list.map((d) => d.id));
     }).catch(() => setDevices([]));
-    if (!employee) {
-      api<{ rows: PickerEmployee[] }>('/api/employees').then((r) => setEmployees((r.rows || []).map((e) => ({ id: e.id, name: e.name, code: e.code })))).catch(() => {});
-    }
-  }, [open, employee]);
+    api<{ rows: PickerEmployee[] }>('/api/employees').then((r) => setEmployees((r.rows || []).map((e) => ({ id: e.id, name: e.name, code: e.code })))).catch(() => {});
+  }, [open, employeeIds]);
 
-  const ids = who === 'all' ? undefined : [who];
-  const target = employee ? `${employee.name} (${employee.code})` : who === 'all' ? 'كل الموظفين' : (() => { const e = employees.find((x) => x.id === who); return e ? `${e.name} (${e.code})` : 'موظف'; })();
+  const ids = all ? undefined : picked1;
+  const target = all ? 'كل الموظفين' : picked1.length === 1
+    ? (() => { const e = employees.find((x) => x.id === picked1[0]); return e ? `${e.name} (${e.code})` : 'موظف واحد'; })()
+    : `${picked1.length} موظف`;
   // البصمة بتتنقل بين أجهزة الشبكة (ZKTeco 4370) بس — اتجربت على cave1
   const picked = devices.filter((d) => chosen.includes(d.id));
   const fingerOk = picked.length > 0 && picked.every((d) => d.vendor === 'zkteco' && d.mode === 'local');
@@ -68,8 +72,12 @@ export function DeviceSyncDialog({ open, onOpenChange, employee }: {
   };
 
   const run = async (op: Op) => {
-    if (!chosen.length) return;
-    if (op !== 'pull' && !window.confirm(`${op === 'sync' ? 'مزامنة' : 'رفع'} ${target} على ${chosen.length} جهاز؟\n\nالبصمة والوجه والكارت على الجهاز مش هيتمسحوا — بيتضاف الموظف الجديد ويتعدل الاسم بس.`)) return;
+    if (!chosen.length || (!all && !picked1.length)) return;
+    if (op !== 'pull' && !(await confirm({
+      title: `${op === 'sync' ? 'مزامنة' : 'رفع'} ${target} على ${chosen.length} جهاز؟`,
+      description: 'البصمة والوجه والكارت على الجهاز مش هيتمسحوا — بيتضاف الموظف الجديد ويتعدل الاسم بس.',
+      confirmText: op === 'sync' ? 'مزامنة' : 'رفع',
+    }))) return;
     setBusy(op); setLines([]);
     const out: Line[] = [];
     for (const d of devices.filter((x) => chosen.includes(x.id))) {
@@ -89,49 +97,35 @@ export function DeviceSyncDialog({ open, onOpenChange, employee }: {
         <div className="space-y-4 text-sm">
           <div className="space-y-1.5">
             <p className="font-medium">الموظفين</p>
-            {employee
-              ? <p className="rounded-md border bg-muted/40 p-2">{target}</p>
-              : <EmployeePicker employees={employees} value={who} onChange={setWho} allLabel="كل الموظفين" />}
+            <EmployeeMultiPicker employees={employees} value={picked1} onChange={setPicked1} all={all} onAllChange={setAll} maxHeight="10rem" />
           </div>
           <div className="space-y-1.5">
             <p className="font-medium">الأجهزة</p>
             {!devices.length && <p className="text-xs text-muted-foreground">لا توجد أجهزة بصمة مفعلة — أضف الجهاز من صفحة «أجهزة البصمة».</p>}
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              {devices.map((d) => (
-                <label key={d.id} className="flex cursor-pointer items-center gap-2 rounded-md border p-2">
-                  <input type="checkbox" checked={chosen.includes(d.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, d.id] : chosen.filter((x) => x !== d.id))} />
-                  <span className="flex-1">{d.name}</span>
-                  <span className={`h-2 w-2 rounded-full ${d.status === 'online' ? 'bg-emerald-500' : 'bg-gray-300'}`} />
-                </label>
-              ))}
-            </div>
+            <CheckList columns={2} value={chosen} onChange={setChosen} items={devices.map((d) => ({
+              id: d.id, label: d.name,
+              end: <span className={`h-2 w-2 rounded-full ${d.status === 'online' ? 'bg-emerald-500' : 'bg-gray-300'}`} />,
+            }))} />
           </div>
           <div className="space-y-1.5">
             <p className="font-medium">البيانات اللي تتنقل</p>
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              {([
-                ['id', 'رقم الموظف (ID)', true, true, 'دايمًا — بيه بنعرف الموظف'],
-                ['name', 'الاسم', fields.name, false, ''],
-                ['card', 'الكارت', fields.card, false, ''],
-                ['password', 'كلمة السر', fields.password, false, ''],
-                ['finger', 'بصمة الصباع', fields.finger && fingerOk, !fingerOk, fingerOk ? '' : 'متاحة بين أجهزة الشبكة (4370) بس'],
-                ['face', 'الوجه', false, true, 'لازم يتسجل على كل جهاز — كل موديل بيحفظه بطريقة مختلفة'],
-              ] as [string, string, boolean, boolean, string][]).map(([k, label, on, locked, hint]) => (
-                <label key={k} className={`flex items-center gap-2 rounded-md border p-2 ${locked && !on ? 'opacity-60' : ''}`}>
-                  <Switch checked={on} disabled={locked || !!busy} onCheckedChange={(v) => setFields({ ...fields, [k]: v })} />
-                  <span className="flex-1">{label}{hint && <span className="block text-[11px] text-muted-foreground">{hint}</span>}</span>
-                </label>
-              ))}
-            </div>
+            <ToggleList disabled={!!busy} onChange={(k, v) => setFields({ ...fields, [k]: v })} items={[
+              { key: 'id', label: 'رقم الموظف (ID)', checked: true, locked: true, hint: 'دايمًا — بيه بنعرف الموظف' },
+              { key: 'name', label: 'الاسم', checked: fields.name },
+              { key: 'card', label: 'الكارت', checked: fields.card },
+              { key: 'password', label: 'كلمة السر', checked: fields.password },
+              { key: 'finger', label: 'بصمة الصباع', checked: fields.finger && fingerOk, locked: !fingerOk, hint: fingerOk ? '' : 'متاحة بين أجهزة الشبكة (4370) بس' },
+              { key: 'face', label: 'الوجه', checked: false, locked: true, hint: 'لازم يتسجل على كل جهاز — كل موديل بيحفظه بطريقة مختلفة' },
+            ]} />
           </div>
           <div className="grid gap-2 sm:grid-cols-3">
-            <Button variant="outline" disabled={!!busy || !chosen.length} onClick={() => run('pull')} className="text-emerald-700">
+            <Button variant="outline" disabled={!!busy || !chosen.length || (!all && !picked1.length)} onClick={() => run('pull')} className="text-emerald-700">
               <Download className={`h-4 w-4 ${busy === 'pull' ? 'animate-pulse' : ''}`} /> سحب من البصمة
             </Button>
-            <Button variant="outline" disabled={!!busy || !chosen.length} onClick={() => run('upload')} className="text-indigo-700">
+            <Button variant="outline" disabled={!!busy || !chosen.length || (!all && !picked1.length)} onClick={() => run('upload')} className="text-indigo-700">
               <Upload className={`h-4 w-4 ${busy === 'upload' ? 'animate-pulse' : ''}`} /> رفع للبصمة
             </Button>
-            <Button disabled={!!busy || !chosen.length} onClick={() => run('sync')} className="bg-emerald-600 hover:bg-emerald-700">
+            <Button disabled={!!busy || !chosen.length || (!all && !picked1.length)} onClick={() => run('sync')} className="bg-emerald-600 hover:bg-emerald-700">
               <RefreshCcw className={`h-4 w-4 ${busy === 'sync' ? 'animate-spin' : ''}`} /> مزامنة (الاتنين)
             </Button>
           </div>
@@ -149,6 +143,7 @@ export function DeviceSyncDialog({ open, onOpenChange, employee }: {
           )}
         </div>
         <DialogFooter><Button variant="ghost" disabled={!!busy} onClick={() => onOpenChange(false)}>إغلاق</Button></DialogFooter>
+        {dialog}
       </DialogContent>
     </Dialog>
   );

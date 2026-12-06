@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { api, fmtDateTime } from '@/lib/client';
 import { CrudPanel, FieldDef } from '@/components/hrhub/crud-panel';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { MiniTable, Notice, ResultDialog, StatTiles, useConfirm } from '@/components/hrhub/kit';
 import { toast } from 'sonner';
 import { PlugZap, Download, Wifi, WifiOff, CircleHelp, Network, Send, Camera, Upload } from 'lucide-react';
 
@@ -88,6 +88,7 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
   const [testResult, setTestResult] = useState<(TestResult & { name: string }) | null>(null);
   const [pullResult, setPullResult] = useState<PullResult | null>(null);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  const { confirm, dialog: confirmDialog } = useConfirm();
 
   const run = async <T,>(row: DeviceRow, op: 'test' | 'pull' | 'import' | 'upload', path: string, done: (r: T) => void, fallback: string) => {
     setBusy({ id: row.id, op });
@@ -132,12 +133,12 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
       <div className="flex flex-wrap gap-1">
         {btn('test', k === 'zk-push' ? 'طريقة الضبط' : 'اختبار', PlugZap, () => run<TestResult>(r, 'test', 'test', (res) => setTestResult({ ...res, name: r.name }), 'فشل الاختبار'))}
         {btn('pull', 'سحب من البصمة', Download, () => pullAll(r), 'text-emerald-700')}
-        {k !== 'actatek' && btn('upload', 'رفع للبصمة', Upload, () => {
-          if (!window.confirm(`رفع الموظفين من البرنامج إلى «${r.name}»؟
-
-• الموظف غير الموجود على الجهاز يُضاف.
-• الموظف الموجود يتعدل اسمه على الجهاز لو اتغير في البرنامج (بصمته وكارته تفضل زي ما هي).
-بعد الرفع يسجل كل موظف جديد بصمته أو وجهه على الجهاز.`)) return;
+        {k !== 'actatek' && btn('upload', 'رفع للبصمة', Upload, async () => {
+          if (!(await confirm({
+            title: `رفع الموظفين من البرنامج إلى «${r.name}»؟`,
+            description: <ul className="list-disc space-y-1 pr-5"><li>الموظف غير الموجود على الجهاز يُضاف.</li><li>الموظف الموجود يتعدل اسمه على الجهاز لو اتغير في البرنامج (بصمته وكارته تفضل زي ما هي).</li><li>بعد الرفع يسجل كل موظف جديد بصمته أو وجهه على الجهاز.</li></ul>,
+            confirmText: 'رفع',
+          }))) return;
           run<UploadResult>(r, 'upload', 'upload-users', (res) => { setUploadResult(res); toast.success(res.message); }, 'فشل رفع الموظفين');
         }, 'text-indigo-700')}
       </div>
@@ -199,119 +200,82 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
       </div>
 
       {/* نتيجة الاختبار */}
-      <Dialog open={!!testResult} onOpenChange={(o) => !o && setTestResult(null)}>
-        <DialogContent dir="rtl" className="max-w-lg">
-          <DialogHeader><DialogTitle>{testResult?.kind === 'zk-push' ? 'ضبط الجهاز ليرسل للبرنامج' : 'اختبار الاتصال'} — {testResult?.name}</DialogTitle></DialogHeader>
-          <div className="space-y-3 text-sm">
-            <div className={`flex items-start gap-2 rounded-lg border p-3 ${testResult?.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
-              {testResult?.ok ? <Wifi className="mt-0.5 h-4 w-4 shrink-0" /> : <WifiOff className="mt-0.5 h-4 w-4 shrink-0" />}
-              <span className="font-medium">{testResult?.message}</span>
-            </div>
-            {testResult?.info && (
-              <div className="grid grid-cols-2 gap-2">
-                {([['الموديل', testResult.info.model], ['الرقم التسلسلي', testResult.info.sn], ['موظفون على الجهاز', testResult.info.users],
-                  ['بصمات على الجهاز', testResult.info.logs?.toLocaleString('en')], ['السعة', testResult.info.capacity?.toLocaleString('en')], ['طريقة الاتصال', testResult.info.protocol]] as [string, unknown][])
-                  .filter(([, v]) => v !== undefined && v !== null && v !== '')
-                  .map(([k, v]) => <div key={k} className="rounded-lg border p-2.5"><p className="text-xs text-muted-foreground">{k}</p><p className="font-bold tabular">{String(v)}</p></div>)}
-              </div>
-            )}
-            {!testResult?.ok && testResult?.kind !== 'zk-push' && (
-              <ul className="list-disc space-y-1 pr-5 text-xs text-muted-foreground">
-                <li>تأكد إن الجهاز شغال ومتوصل بكابل الشبكة.</li>
-                <li>تأكد إن الـ IP مكتوب صح (من قائمة الجهاز: Comm ← Ethernet).</li>
-                <li>الكمبيوتر والجهاز لازم يكونوا على نفس الشبكة.</li>
-              </ul>
-            )}
-            {testResult?.admsGuide && (
-              <ol className="space-y-1.5 rounded-lg border bg-muted/40 p-3">
-                {testResult.admsGuide.map((s, i) => <li key={i} className="flex gap-2"><span className="font-bold text-emerald-700">{i + 1}.</span><span dir="auto">{s}</span></li>)}
-              </ol>
-            )}
-          </div>
-          <DialogFooter><Button onClick={() => setTestResult(null)}>تم</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ResultDialog open={!!testResult} onClose={() => setTestResult(null)}
+        title={<>{testResult?.kind === 'zk-push' ? 'ضبط الجهاز ليرسل للبرنامج' : 'اختبار الاتصال'} — {testResult?.name}</>}>
+        <Notice tone={testResult?.ok ? 'success' : 'warning'} icon={testResult?.ok ? <Wifi /> : <WifiOff />}>
+          <span className="font-medium">{testResult?.message}</span>
+        </Notice>
+        {testResult?.info && (
+          <StatTiles items={([['الموديل', testResult.info.model], ['الرقم التسلسلي', testResult.info.sn], ['موظفون على الجهاز', testResult.info.users],
+            ['بصمات على الجهاز', testResult.info.logs], ['السعة', testResult.info.capacity], ['طريقة الاتصال', testResult.info.protocol]] as [string, unknown][])
+            .filter(([, v]) => v !== undefined && v !== null && v !== '')
+            .map(([label, v]) => ({ label, value: typeof v === 'number' ? v : String(v) }))} />
+        )}
+        {!testResult?.ok && testResult?.kind !== 'zk-push' && (
+          <ul className="list-disc space-y-1 pr-5 text-xs text-muted-foreground">
+            <li>تأكد إن الجهاز شغال ومتوصل بكابل الشبكة.</li>
+            <li>تأكد إن الـ IP مكتوب صح (من قائمة الجهاز: Comm ← Ethernet).</li>
+            <li>الكمبيوتر والجهاز لازم يكونوا على نفس الشبكة.</li>
+          </ul>
+        )}
+        {testResult?.admsGuide && (
+          <Notice>
+            <ol className="space-y-1.5">
+              {testResult.admsGuide.map((s, i) => <li key={i} className="flex gap-2"><span className="font-bold text-emerald-700">{i + 1}.</span><span dir="auto">{s}</span></li>)}
+            </ol>
+          </Notice>
+        )}
+      </ResultDialog>
 
       {/* نتيجة السحب */}
-      <Dialog open={!!pullResult} onOpenChange={(o) => !o && setPullResult(null)}>
-        <DialogContent dir="rtl" className="max-w-lg">
-          <DialogHeader><DialogTitle>نتيجة سحب البصمات</DialogTitle></DialogHeader>
-          <div className="space-y-3 text-sm">
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 font-medium text-emerald-900">{pullResult?.message}</div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {([['على الجهاز', pullResult?.totalOnDevice], ['جديدة', pullResult?.inserted], ['موجودة مسبقًا', pullResult?.duplicates], ['صور', pullResult?.photos ?? 0]] as [string, number | undefined][])
-                .map(([k, v]) => <div key={k} className="rounded-lg border p-2.5 text-center"><p className="text-xs text-muted-foreground">{k}</p><p className="font-bold tabular">{(v ?? 0).toLocaleString('en')}</p></div>)}
-            </div>
-            <p className="text-xs text-muted-foreground">إعادة السحب لا تكرر أي بصمة. البصمات بأرقام غير مسجلة تظهر في «سجل البصمات الخام» — اضغط «سحب من البصمة» لربطها.</p>
-          </div>
-          <DialogFooter><Button onClick={() => setPullResult(null)}>تم</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ResultDialog open={!!pullResult} onClose={() => setPullResult(null)} title="نتيجة سحب البصمات">
+        <Notice tone="success"><span className="font-medium">{pullResult?.message}</span></Notice>
+        <StatTiles items={[
+          { label: 'على الجهاز', value: pullResult?.totalOnDevice }, { label: 'جديدة', value: pullResult?.inserted },
+          { label: 'موجودة مسبقًا', value: pullResult?.duplicates }, { label: 'صور', value: pullResult?.photos ?? 0 },
+        ]} />
+        <p className="text-xs text-muted-foreground">إعادة السحب لا تكرر أي بصمة. البصمات بأرقام غير مسجلة تظهر في «سجل البصمات الخام» — اضغط «سحب من البصمة» لربطها.</p>
+      </ResultDialog>
 
       {/* نتيجة رفع الموظفين للجهاز */}
-      <Dialog open={!!uploadResult} onOpenChange={(o) => !o && setUploadResult(null)}>
-        <DialogContent className="max-w-lg" dir="rtl">
-          <DialogHeader><DialogTitle>رفع الموظفين إلى {uploadResult?.device}</DialogTitle></DialogHeader>
-          <div className="space-y-3 text-sm">
-            <p className="font-medium">{uploadResult?.message}</p>
-            <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
-              {([['أضيفوا', uploadResult?.added.length], ['موجودون بالفعل', uploadResult?.existing], ['اسم اتعدل', uploadResult?.renamed ?? 0], ['لم يُرفعوا', uploadResult?.invalid.length]] as [string, number | undefined][])
-                .map(([k, v]) => <div key={k} className="rounded-lg border p-2.5"><p className="text-xs text-muted-foreground">{k}</p><p className="font-bold tabular">{(v ?? 0).toLocaleString('en')}</p></div>)}
-            </div>
-            {!!uploadResult?.added.length && (
-              <div className="max-h-40 overflow-y-auto rounded-lg border">
-                <table className="w-full text-xs"><thead className="bg-muted/60"><tr><th className="p-1.5 text-right">رقم الجهاز</th><th className="p-1.5 text-right">الاسم</th></tr></thead>
-                  <tbody>{uploadResult.added.map((u) => <tr key={u.pin} className="border-t"><td className="p-1.5 tabular">{u.pin}</td><td className="p-1.5">{u.name}</td></tr>)}</tbody></table>
-              </div>
-            )}
-            {!!uploadResult?.invalid.length && (
-              <div className="max-h-40 overflow-y-auto rounded-lg border border-amber-200">
-                <table className="w-full text-xs"><thead className="bg-amber-50"><tr><th className="p-1.5 text-right">الرقم</th><th className="p-1.5 text-right">الاسم</th><th className="p-1.5 text-right">السبب</th></tr></thead>
-                  <tbody>{uploadResult.invalid.map((u, i) => <tr key={`${u.code}-${i}`} className="border-t"><td className="p-1.5 tabular">{u.code}</td><td className="p-1.5">{u.name}</td><td className="p-1.5 text-amber-800">{u.reason}</td></tr>)}</tbody></table>
-              </div>
-            )}
-            <p className="text-xs text-muted-foreground">الجهاز يحفظ الرقم بدون أصفار في البداية (005 ← 5) — البرنامج يربطهم تلقائيًا. بعد الرفع يسجل كل موظف بصمته أو وجهه على الجهاز من قائمة المستخدمين.</p>
-          </div>
-          <DialogFooter><Button onClick={() => setUploadResult(null)}>تم</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ResultDialog open={!!uploadResult} onClose={() => setUploadResult(null)} title={<>رفع الموظفين إلى {uploadResult?.device}</>}>
+        <p className="font-medium">{uploadResult?.message}</p>
+        <StatTiles items={[
+          { label: 'أضيفوا', value: uploadResult?.added.length }, { label: 'موجودون بالفعل', value: uploadResult?.existing },
+          { label: 'اسم اتعدل', value: uploadResult?.renamed ?? 0 }, { label: 'لم يُرفعوا', value: uploadResult?.invalid.length },
+        ]} />
+        <MiniTable maxHeight="10rem" rows={uploadResult?.added || []} rowKey={(u) => u.pin} columns={[
+          { header: 'رقم الجهاز', cell: (u) => u.pin, className: 'tabular' }, { header: 'الاسم', cell: (u) => u.name },
+        ]} />
+        <MiniTable maxHeight="10rem" tone="warning" rows={uploadResult?.invalid || []} rowKey={(u, i) => `${u.code}-${i}`} columns={[
+          { header: 'الرقم', cell: (u) => u.code, className: 'tabular' }, { header: 'الاسم', cell: (u) => u.name },
+          { header: 'السبب', cell: (u) => u.reason, className: 'text-amber-800' },
+        ]} />
+        <p className="text-xs text-muted-foreground">الجهاز يحفظ الرقم بدون أصفار في البداية (005 ← 5) — البرنامج يربطهم تلقائيًا. بعد الرفع يسجل كل موظف بصمته أو وجهه على الجهاز من قائمة المستخدمين.</p>
+      </ResultDialog>
 
       {/* نتيجة استيراد الموظفين */}
-      <Dialog open={!!importResult} onOpenChange={(o) => !o && setImportResult(null)}>
-        <DialogContent className="max-w-lg" dir="rtl">
-          <DialogHeader><DialogTitle>سحب من البصمة</DialogTitle></DialogHeader>
-          <div className="space-y-3 text-sm">
-            <p className="font-medium">{importResult?.message}</p>
-            <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
-              {([['على الجهاز', importResult?.onDevice], ['أضيفوا', importResult?.created], ['موجودون', importResult?.existing], ['بصمات رُبطت', importResult?.linkedPunches]] as [string, number | undefined][])
-                .map(([k, v]) => <div key={k} className="rounded-lg border p-2.5"><p className="text-xs text-muted-foreground">{k}</p><p className="font-bold tabular">{(v ?? 0).toLocaleString('en')}</p></div>)}
-            </div>
-            {!!importResult?.createdList.length && (
-              <div className="max-h-48 overflow-y-auto rounded-lg border">
-                <table className="w-full text-xs"><thead className="bg-muted/60"><tr><th className="p-1.5 text-right">الرقم</th><th className="p-1.5 text-right">الاسم</th></tr></thead>
-                  <tbody>{importResult.createdList.map((u) => <tr key={u.code} className="border-t"><td className="p-1.5 tabular">{u.code}</td><td className="p-1.5">{u.name}</td></tr>)}</tbody></table>
-              </div>
-            )}
-            {!!importResult?.renamedList?.length && (
-              <div className="max-h-40 overflow-y-auto rounded-lg border">
-                <p className="bg-muted/60 p-1.5 text-xs font-medium">أسماء اتعدلت على الجهاز ونزلت على البرنامج</p>
-                <table className="w-full text-xs"><tbody>{importResult.renamedList.map((u) => <tr key={u.code} className="border-t"><td className="p-1.5 tabular">{u.code}</td><td className="p-1.5 text-muted-foreground">{u.from || '—'}</td><td className="p-1.5">← {u.to}</td></tr>)}</tbody></table>
-              </div>
-            )}
-            {!!importResult?.ambiguous?.length && (
-              <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">الأرقام {importResult.ambiguous.join('، ')} لها أكثر من موظف في البرنامج (مثل 05 و 005) — عدّل «رقم البصمة» في ملف الموظف الصحيح ثم اسحب مرة أخرى.</p>
-            )}
-            {importResult?.pull && (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-900">
-                <p className="font-medium">البصمات: {importResult.pull.message}</p>
-              </div>
-            )}
-            {importResult?.pullError && <p className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-800">البصمات: {importResult.pullError}</p>}
-            <p className="text-xs text-amber-700">الموظفون الجدد أضيفوا براتب 0 — أكمل الراتب والقسم وتاريخ التعيين ويوم الراحة من صفحة الموظفين قبل حساب الرواتب.</p>
-          </div>
-          <DialogFooter><Button onClick={() => setImportResult(null)}>تم</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ResultDialog open={!!importResult} onClose={() => setImportResult(null)} title="سحب من البصمة">
+        <p className="font-medium">{importResult?.message}</p>
+        <StatTiles items={[
+          { label: 'على الجهاز', value: importResult?.onDevice }, { label: 'أضيفوا', value: importResult?.created },
+          { label: 'موجودون', value: importResult?.existing }, { label: 'بصمات رُبطت', value: importResult?.linkedPunches },
+        ]} />
+        <MiniTable rows={importResult?.createdList || []} rowKey={(u) => u.code} columns={[
+          { header: 'الرقم', cell: (u) => u.code, className: 'tabular' }, { header: 'الاسم', cell: (u) => u.name },
+        ]} />
+        <MiniTable maxHeight="10rem" title="أسماء اتعدلت على الجهاز ونزلت على البرنامج" rows={importResult?.renamedList || []} rowKey={(u) => u.code} columns={[
+          { header: 'الرقم', cell: (u) => u.code, className: 'tabular' }, { header: 'قبل', cell: (u) => u.from || '—', className: 'text-muted-foreground' },
+          { header: 'بعد', cell: (u) => u.to },
+        ]} />
+        {!!importResult?.ambiguous?.length && (
+          <Notice tone="warning" className="text-xs">الأرقام {importResult.ambiguous.join('، ')} لها أكثر من موظف في البرنامج (مثل 05 و 005) — عدّل «رقم البصمة» في ملف الموظف الصحيح ثم اسحب مرة أخرى.</Notice>
+        )}
+        {importResult?.pull && <Notice tone="success" className="text-xs"><span className="font-medium">البصمات: {importResult.pull.message}</span></Notice>}
+        {importResult?.pullError && <Notice tone="error" className="text-xs">البصمات: {importResult.pullError}</Notice>}
+        <p className="text-xs text-amber-700">الموظفون الجدد أضيفوا براتب 0 — أكمل الراتب والقسم وتاريخ التعيين ويوم الراحة من صفحة الموظفين قبل حساب الرواتب.</p>
+      </ResultDialog>
+      {confirmDialog}
     </>
   );
 }

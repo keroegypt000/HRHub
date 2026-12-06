@@ -49,8 +49,8 @@ const ALL = 'all';
 
 export function EmployeesSection({ canWrite, companyName }: { canWrite: boolean; companyName: string }) {
   const [profile, setProfile] = useState<EmployeeRow | null>(null);
-  /** مزامنة البصمة: null = مقفول، 'all' = كل الموظفين، أو موظف واحد */
-  const [syncFor, setSyncFor] = useState<EmployeeRow | 'all' | null>(null);
+  /** مزامنة البصمة: null = مقفول، [] = كل الموظفين، أو الموظفين المختارين */
+  const [syncFor, setSyncFor] = useState<string[] | null>(null);
   const [filters, setFilters] = useState({ department: ALL, position: ALL, status: 'active', nationality: '', company: ALL, location: ALL, incomplete: false });
   type Opt = { value: string; label: string };
   const [lists, setLists] = useState<{ departments: Opt[]; positions: Opt[]; companies: Opt[]; locations: Opt[] }>({ departments: [], positions: [], companies: [], locations: [] });
@@ -103,7 +103,7 @@ export function EmployeesSection({ canWrite, companyName }: { canWrite: boolean;
             <Eye className="h-4 w-4" /> كل التفاصيل
           </Button>
           {canWrite && (
-            <Button variant="ghost" size="sm" className="text-indigo-700" title="مزامنة الموظف مع البصمة" onClick={() => setSyncFor(r)}>
+            <Button variant="ghost" size="sm" className="text-indigo-700" title="مزامنة الموظف مع البصمة" onClick={() => setSyncFor([r.id])}>
               <Fingerprint className="h-4 w-4" /> البصمة
             </Button>
           )}
@@ -144,7 +144,7 @@ export function EmployeesSection({ canWrite, companyName }: { canWrite: boolean;
   return (
     <>
       <DeviceSyncDialog open={!!syncFor} onOpenChange={(o) => !o && setSyncFor(null)}
-        employee={syncFor && syncFor !== 'all' ? { id: syncFor.id, name: syncFor.name, code: syncFor.code } : null} />
+        employeeIds={syncFor || []} />
       <CrudPanel<EmployeeRow>
         entityPath="/api/employees"
         entityLabel="موظف"
@@ -154,8 +154,13 @@ export function EmployeesSection({ canWrite, companyName }: { canWrite: boolean;
         searchPlaceholder="بحث بالاسم أو الرقم الوظيفي أو الرقم المدني أو الهاتف..."
         filtersBar={filtersBar}
         filterRows={filterRows}
+        bulkActions={canWrite ? (picked) => (
+          <Button variant="outline" size="sm" className="text-indigo-700" onClick={() => setSyncFor(picked.map((p) => p.id))}>
+            <Fingerprint className="h-4 w-4" /> سحب / رفع البصمة للمختارين
+          </Button>
+        ) : undefined}
         extraActions={canWrite ? (
-          <Button variant="outline" size="sm" className="text-indigo-700" onClick={() => setSyncFor('all')}>
+          <Button variant="outline" size="sm" className="text-indigo-700" onClick={() => setSyncFor([])}>
             <Fingerprint className="h-4 w-4" /> سحب / رفع البصمة
           </Button>
         ) : undefined}
