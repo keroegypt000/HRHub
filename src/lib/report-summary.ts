@@ -108,7 +108,7 @@ export function groupByEmployee(headers: string[], rows: Cell[][]): { row: Cell[
   const key = (r: Cell[]) => `${r[ec.code] ?? ''}|${r[ec.name]}`;
   const groups = new Map<string, Cell[][]>();
   for (const r of rows) { const k = key(r); if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(r); }
-  // داخل كل موظف: الأيام الأحدث فوق، وداخل اليوم الواحد بترتيب الوقت
+  // داخل كل موظف: الأحدث فوق: آخر يوم، وداخل اليوم آخر بصمة
   const dateCol = headers.findIndex((x) => x === 'التاريخ');
   const timeCol = headers.findIndex((x) => x === 'الوقت');
   const seqCol = headers.findIndex((x) => x === 'م');
@@ -117,7 +117,7 @@ export function groupByEmployee(headers: string[], rows: Cell[][]): { row: Cell[
   } else if (dateCol >= 0) {
     const d = (r: Cell[]) => String(r[dateCol] ?? '');
     const t = (r: Cell[]) => (timeCol >= 0 ? String(r[timeCol] ?? '') : '');
-    for (const g of groups.values()) g.sort((a, b) => (d(a) !== d(b) ? d(b).localeCompare(d(a)) : t(a).localeCompare(t(b))));
+    for (const g of groups.values()) g.sort((a, b) => (d(a) !== d(b) ? d(b).localeCompare(d(a)) : t(b).localeCompare(t(a))));
   }
   const out: { row: Cell[]; subtotal: boolean }[] = [];
   for (const [, g] of groups) {

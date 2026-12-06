@@ -23,7 +23,7 @@ export function inferPunchTypes(times: Date[]): string[] {
 
 /**
  * ترتيب العرض في التقارير: كل موظف على حدة (حسب الرقم)، والأيام الأحدث فوق،
- * وداخل اليوم الواحد بترتيب الوقت (الدخول ثم الخروج) حتى تُقرأ الحركات بشكل طبيعي.
+ * وداخل اليوم الواحد آخر بصمة فوق (الأحدث ثم الأقدم).
  */
 export function newestDaysFirst<T extends { punchTime: Date }>(
   logs: T[], codeOf: (l: T) => string, dayKey: (d: Date) => string,
@@ -33,7 +33,7 @@ export function newestDaysFirst<T extends { punchTime: Date }>(
     if (ca !== cb) return ca.localeCompare(cb, 'en', { numeric: true });
     const da = dayKey(a.punchTime), db = dayKey(b.punchTime);
     if (da !== db) return da < db ? 1 : -1;
-    return a.punchTime.getTime() - b.punchTime.getTime();
+    return b.punchTime.getTime() - a.punchTime.getTime();
   });
 }
 
