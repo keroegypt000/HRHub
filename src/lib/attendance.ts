@@ -346,10 +346,8 @@ export async function recomputeDayForEmployees(employeeIds: string[], key: strin
   for (const id of employeeIds) await computeDay(id, key);
 }
 
-/** ربط pin بموظف: أولًا حقل pin ثم code (قاعدة 4) */
+/** ربط pin بموظف: أولًا حقل pin ثم code (قاعدة 4)، ثم نفس الرقم بدون الأصفار (5 = 005) */
 export async function resolveEmployeeByPin(pin: string): Promise<{ id: string } | null> {
-  const byPin = await db.employee.findFirst({ where: { pin: pin }, select: { id: true } });
-  if (byPin) return byPin;
-  const byCode = await db.employee.findUnique({ where: { code: pin }, select: { id: true } });
-  return byCode;
+  const { findEmployeeByPin } = await import('@/lib/pin-match');
+  return findEmployeeByPin(pin);
 }

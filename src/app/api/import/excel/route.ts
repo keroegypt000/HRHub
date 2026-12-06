@@ -28,6 +28,7 @@ export async function POST(req: NextRequest) {
 
     // ===== الموظفون =====
     if (entity === 'employees') {
+      const importedIds: string[] = [];
       const departments = await db.department.findMany();
       const positions = await db.position.findMany();
       for (let i = 0; i < rows.length; i++) {
@@ -85,16 +86,23 @@ export async function POST(req: NextRequest) {
             ...(yesNo(r['معفى من البصمة']) !== undefined ? { attendanceExempt: yesNo(r['معفى من البصمة']) } : {}),
           };
           if (exists) {
-            await db.employee.update({ where: { code }, data });
+            const row = await db.employee.update({ where: { code }, data });
+            importedIds.push(row.id);
             results.push({ row: rowNo, ok: true, message: `تحديث موظف قائم: ${name}` });
           } else {
-            await db.employee.create({ data });
+            const row = await db.employee.create({ data });
+            importedIds.push(row.id);
             results.push({ row: rowNo, ok: true, message: `إنشاء موظف: ${name}` });
           }
           success++;
         } catch (e) {
           results.push({ row: rowNo, ok: false, message: e instanceof Error ? e.message : 'خطأ غير معروف' });
         }
+      }
+      // ربط بصماتهم السابقة (حتى لو الجهاز يعرض الرقم بدون أصفار) ودمج من أضافه الجهاز تلقائيًا
+      if (importedIds.length) {
+        const { linkPunchesToEmployees } = await import('@/lib/link-punches');
+        await linkPunchesToEmployees(importedIds).catch(() => 0);
       }
     }
     // ===== الأجهزة =====

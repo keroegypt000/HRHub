@@ -5,6 +5,7 @@ import { db } from '@/lib/db';
 import { logAudit } from '@/lib/audit';
 import { queueCommands } from '@/lib/zk/adms';
 import { isAccDevice, parseKV } from '@/lib/zk/acc';
+import { samePin } from '@/lib/pin-match';
 
 type Rec = Record<string, string>;
 const recKey = (sn: string) => `adms:userrec:${sn}`;
@@ -104,7 +105,8 @@ export async function syncEmployeeNameToDevices(employeeId: string): Promise<Nam
         continue;
       }
       const recs = await getUserRecords(d.sn);
-      const rec = recs[pin];
+      // الجهاز يخزن الرقم بدون أصفار في البداية («005» في البرنامج = «5» على الجهاز)
+      const rec = recs[pin] ?? Object.values(recs).find((r) => samePin(r.pin, pin));
       if (!rec) { results.push({ device: d.name, result: 'not_on_device' }); continue; }
       const cmd = (await isAccDevice(d.sn)) ? accUserUpdate(rec, name) : attUserUpdate(rec, name);
       await queueCommands(d.sn, [cmd]);
@@ -125,4 +127,113 @@ export async function syncEmployeeNameToDevices(employeeId: string): Promise<Nam
     }).catch(() => {});
   }
   return results;
+}
+
+// ===== رفع الموظفين من البرنامج إلى جهاز البصمة =====
+
+/** أمر إضافة مستخدم جديد لجهاز حضور (ADMS) */
+export function attUserCreate(pin: string, name: string): string {
+  return `DATA UPDATE USERINFO PIN=${pin}\tName=${fitBytes(name, 24)}\tPri=0\tPasswd=\tCard=\tGrp=1\tTZ=0000000100000000\tVerify=0`;
+}
+
+/** أوامر إضافة مستخدم جديد لجهاز دخول (acc): المستخدم + صلاحية فتح الباب 1 طوال اليوم */
+export function accUserCreate(pin: string, name: string): string[] {
+  return [
+    'DATA UPDATE user ' + [`CardNo=`, `Pin=${pin}`, `Password=`, `Group=1`, `StartTime=0`, `EndTime=0`, `Name=${fitBytes(name, 48)}`, `Privilege=0`, `Disable=0`, `Verify=0`].join('\t'),
+    `DATA UPDATE userauthorize Pin=${pin}\tAuthorizeTimezoneId=1\tAuthorizeDoorId=1`,
+  ];
+}
+
+export interface UploadResult {
+  device: string; mode: 'queued' | 'written';
+  added: { pin: string; name: string }[]; existing: number; renamed: number;
+  invalid: { code: string; name: string; reason: string }[];
+  message: string;
+}
+
+/**
+ * رفع موظفي البرنامج إلى جهاز: الموظف الموجود على الجهاز (بنفس الرقم حتى بدون الأصفار) لا يُلمس،
+ * والجديد يُضاف برقمه بدون أصفار (الجهاز يخزنه كعدد) ويُحفظ هذا الرقم على الموظف ليتطابق مع بصماته.
+ */
+export async function uploadEmployeesToDevice(deviceId: string, employeeIds?: string[]): Promise<UploadResult> {
+  const { devicePin, samePin: same } = await import('@/lib/pin-match');
+  const d = await db.device.findUnique({ where: { id: deviceId } });
+  if (!d) throw new Error('الجهاز غير موجود');
+  if (d.vendor !== 'zkteco') throw new Error('رفع الموظفين متاح لأجهزة ZKTeco فقط');
+  const emps = await db.employee.findMany({
+    where: employeeIds?.length ? { id: { in: employeeIds } } : { status: { notIn: ['terminated', 'deceased'] } },
+    select: { id: true, code: true, pin: true, name: true, nameEn: true },
+    orderBy: { code: 'asc' },
+  });
+  const invalid: UploadResult['invalid'] = [];
+  const list: { id: string; pin: string; name: string; hadPin: boolean }[] = [];
+  for (const e of emps) {
+    const raw = (e.pin || e.code || '').trim();
+    if (!/^\d{1,9}$/.test(raw) || /^0+$/.test(raw)) { invalid.push({ code: e.code, name: e.name, reason: 'رقم البصمة لازم يكون أرقام فقط (اكتبه في خانة «رقم البصمة» للموظف)' }); continue; }
+    list.push({ id: e.id, pin: devicePin(raw), name: deviceNameFor(e) || e.code, hadPin: !!e.pin });
+  }
+  // رقمان مختلفان في البرنامج يصيران نفس الرقم على الجهاز (مثل 5 و 005) → لا نرفع أيًّا منهما
+  const counts = new Map<string, number>();
+  for (const l of list) counts.set(l.pin, (counts.get(l.pin) || 0) + 1);
+  const clash = list.filter((l) => (counts.get(l.pin) || 0) > 1);
+  for (const c of clash) invalid.push({ code: c.pin, name: c.name, reason: 'نفس رقم موظف آخر بعد حذف الأصفار' });
+  const ready = list.filter((l) => (counts.get(l.pin) || 0) === 1);
+
+  let added: { pin: string; name: string }[] = [];
+  let existing = 0;
+  let renamed = 0;
+  let mode: UploadResult['mode'] = 'queued';
+  if (d.mode === 'local') {
+    if (!d.ipAddress) throw new Error('لم يُسجَّل عنوان IP للجهاز');
+    const { addLocalUsers } = await import('@/lib/zk/local');
+    const r = await addLocalUsers({ ip: d.ipAddress, port: d.port || 4370, commKey: d.commKey || undefined }, ready.map(({ pin, name }) => ({ pin, name })));
+    added = ready.filter((x) => r.added.includes(x.pin));
+    existing = r.existing.length;
+    renamed = r.renamed.length;
+    mode = 'written';
+  } else {
+    const recs = await getUserRecords(d.sn);
+    const { getDeviceUsers } = await import('@/lib/zk/adms');
+    const names = await getDeviceUsers(d.sn).catch(() => ({} as Record<string, string>));
+    const onDevice = [...Object.keys(recs), ...Object.keys(names)];
+    const fresh = ready.filter((x) => !onDevice.some((p) => same(p, x.pin)));
+    existing = ready.length - fresh.length;
+    const acc = await isAccDevice(d.sn);
+    const cmds = fresh.flatMap((x) => (acc ? accUserCreate(x.pin, x.name) : [attUserCreate(x.pin, x.name)]));
+    if (cmds.length) {
+      await queueCommands(d.sn, cmds);
+      await saveUserRecords(d.sn, fresh.map((x): Rec => (acc
+        ? { pin: x.pin, name: x.name, cardno: '', password: '', group: '1', starttime: '0', endtime: '0', privilege: '0', disable: '0', verify: '0' }
+        : { pin: x.pin, name: x.name, pri: '0', passwd: '', card: '', grp: '1', tz: '0000000100000000', verify: '0' })));
+    }
+    added = fresh;
+    // موجودون على الجهاز باسم مختلف عن البرنامج → نرسل الاسم الجديد (باقي بياناتهم على الجهاز كما هي)
+    const updates: string[] = []; const updatedRecs: Rec[] = [];
+    for (const x of ready) {
+      if (fresh.includes(x)) continue;
+      const rec = recs[x.pin] ?? Object.values(recs).find((r) => same(r.pin, x.pin));
+      if (!rec || (rec.name || '').trim() === fitBytes(x.name, acc ? 48 : 24).trim()) continue;
+      updates.push(acc ? accUserUpdate(rec, x.name) : attUserUpdate(rec, x.name));
+      updatedRecs.push({ ...rec, name: x.name });
+    }
+    if (updates.length) { await queueCommands(d.sn, updates); await saveUserRecords(d.sn, updatedRecs); }
+    renamed = updates.length;
+  }
+  // رقم الجهاز يُحفظ على الموظف (لو فارغ) — بصماته القادمة تتطابق مباشرة
+  for (const x of ready) {
+    const e = emps.find((m) => m.id === x.id);
+    if (e && !e.pin) await db.employee.update({ where: { id: e.id }, data: { pin: x.pin } }).catch(() => {});
+  }
+  const message = added.length
+    ? (mode === 'queued'
+      ? `تم تجهيز ${added.length} موظف للرفع على «${d.name}» — سيستلمهم الجهاز خلال دقيقة لو متصل`
+      : `تم رفع ${added.length} موظف على «${d.name}»`)
+      + (existing ? ` — ${existing} موجودين عليه بالفعل` : '')
+    : `لا يوجد موظفون جدد للرفع — ${existing} موجودين على «${d.name}» بالفعل`;
+  const fullMessage = message + (renamed ? ` — وتعديل اسم ${renamed} على الجهاز` : '');
+  await logAudit({
+    action: 'sync', entity: 'device', entityId: d.id,
+    description: `${fullMessage}${invalid.length ? ` — لم يُرفع ${invalid.length}: ${invalid.slice(0, 10).map((i) => `${i.name} (${i.code})`).join('، ')}` : ''}`,
+  }).catch(() => {});
+  return { device: d.name, mode, added: added.map(({ pin, name }) => ({ pin, name })), existing, renamed, invalid, message: fullMessage };
 }

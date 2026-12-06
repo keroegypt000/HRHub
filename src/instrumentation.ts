@@ -9,6 +9,11 @@ export async function register() {
       const { fixHistoricalAssignments } = await import('@/lib/shift-members');
       const n = await fixHistoricalAssignments();
       if (n) console.log(`[shifts] أُعيد حساب كامل سجل ${n} موظف على ورديتهم`);
+      // الموظف «5» الذي أضافه الجهاز وهو نفسه «005» المسجل في البرنامج → يُدمج فيه
+      const { mergeAllAutoDuplicates } = await import('@/lib/link-punches');
+      const mg = await mergeAllAutoDuplicates();
+      if (mg.merged) console.log(`[employees] دُمج ${mg.merged} موظف مكرر (نفس رقم البصمة بدون الأصفار)`);
+      if (mg.skipped.length) console.log(`[employees] لم يُدمج (عليه بيانات): ${mg.skipped.join('، ')}`);
       const { backfillRecentUnknownPins } = await import('@/lib/auto-employees');
       const added = await backfillRecentUnknownPins();
       if (added) console.log(`[employees] أضيف ${added} موظف تلقائيًا من بصمات غير مسجلة`);

@@ -10,7 +10,7 @@ import { CrudPanel, FieldDef } from '@/components/hrhub/crud-panel';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
-import { PlugZap, Fingerprint, UserPlus, Wifi, WifiOff, CircleHelp, Network, Send, Camera } from 'lucide-react';
+import { PlugZap, Download, Wifi, WifiOff, CircleHelp, Network, Send, Camera, Upload } from 'lucide-react';
 
 type Kind = 'zk-local' | 'zk-push' | 'actatek';
 
@@ -32,9 +32,16 @@ interface PullResult {
   inserted: number; duplicates: number; totalOnDevice: number; daysRecomputed: number; photos?: number;
   matchedUsers: number; deviceSn: string; durationMs: number; message: string; api?: string;
 }
+interface UploadResult {
+  device: string; mode: 'queued' | 'written'; added: { pin: string; name: string }[]; existing: number; renamed?: number;
+  invalid: { code: string; name: string; reason: string }[]; message: string;
+}
+
 interface ImportResult {
-  onDevice: number; created: number; existing: number; linkedPunches: number;
-  createdList: { code: string; name: string }[]; message: string;
+  onDevice: number; created: number; existing: number; linkedPunches: number; renamed?: number;
+  createdList: { code: string; name: string }[]; renamedList?: { code: string; from: string; to: string }[];
+  ambiguous?: string[]; message: string;
+  pull?: PullResult | null; pullError?: string;
 }
 
 const KINDS: { value: Kind; title: string; desc: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -76,12 +83,13 @@ const FIELDS: FieldDef[] = [
 ];
 
 export function DevicesSection({ canWrite }: { canWrite: boolean }) {
-  const [busy, setBusy] = useState<{ id: string; op: 'test' | 'pull' | 'import' } | null>(null);
+  const [busy, setBusy] = useState<{ id: string; op: 'test' | 'pull' | 'import' | 'upload' } | null>(null);
+  const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
   const [testResult, setTestResult] = useState<(TestResult & { name: string }) | null>(null);
   const [pullResult, setPullResult] = useState<PullResult | null>(null);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
 
-  const run = async <T,>(row: DeviceRow, op: 'test' | 'pull' | 'import', path: string, done: (r: T) => void, fallback: string) => {
+  const run = async <T,>(row: DeviceRow, op: 'test' | 'pull' | 'import' | 'upload', path: string, done: (r: T) => void, fallback: string) => {
     setBusy({ id: row.id, op });
     try {
       done(await api<T>(`/api/devices/${row.id}/${path}`, { method: 'POST' }));
@@ -94,9 +102,27 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
   };
   const isBusy = (r: DeviceRow, op: string) => busy?.id === r.id && busy.op === op;
 
+  /** «سحب من البصمة»: الموظفين (ربط بالأرقام الموجودة + الأسماء المعدلة على الجهاز) ثم البصمات */
+  const pullAll = async (row: DeviceRow) => {
+    setBusy({ id: row.id, op: 'pull' });
+    try {
+      const imp = await api<ImportResult>(`/api/devices/${row.id}/import-users`, { method: 'POST' });
+      let pull: PullResult | null = null; let pullError: string | undefined;
+      try { pull = await api<PullResult>(`/api/devices/${row.id}/pull`, { method: 'POST' }); }
+      catch (e) { pullError = e instanceof Error ? e.message : 'فشل سحب البصمات'; }
+      setImportResult({ ...imp, pull, pullError });
+      if (pullError) toast.error(pullError); else toast.success(pull?.message || imp.message, { duration: 8000 });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'فشل السحب من الجهاز');
+    } finally {
+      setBusy(null);
+      window.dispatchEvent(new Event('hrhub:refresh'));
+    }
+  };
+
   const actions = (r: DeviceRow) => {
     const k = kindOf(r);
-    const btn = (op: 'test' | 'pull' | 'import', label: string, Icon: React.ComponentType<{ className?: string }>, onClick: () => void, cls = '') => (
+    const btn = (op: 'test' | 'pull' | 'import' | 'upload', label: string, Icon: React.ComponentType<{ className?: string }>, onClick: () => void, cls = '') => (
       <Button variant="outline" size="sm" className={`h-7 gap-1 px-2 text-xs ${cls}`} disabled={!!busy}
         onClick={(e) => { e.stopPropagation(); onClick(); }}>
         <Icon className={`h-3.5 w-3.5 ${isBusy(r, op) ? 'animate-pulse' : ''}`} /> {isBusy(r, op) ? 'جارٍ...' : label}
@@ -105,8 +131,15 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
     return (
       <div className="flex flex-wrap gap-1">
         {btn('test', k === 'zk-push' ? 'طريقة الضبط' : 'اختبار', PlugZap, () => run<TestResult>(r, 'test', 'test', (res) => setTestResult({ ...res, name: r.name }), 'فشل الاختبار'))}
-        {btn('pull', k === 'zk-push' ? 'طلب كل البصمات والصور' : 'سحب البصمات', Fingerprint, () => run<PullResult>(r, 'pull', 'pull', (res) => { if (k === 'zk-push') toast.success(res.message, { duration: 10000 }); else { setPullResult(res); toast.success(res.message); } }, 'فشل السحب من الجهاز'), 'text-emerald-700')}
-        {btn('import', 'استيراد الموظفين', UserPlus, () => run<ImportResult>(r, 'import', 'import-users', (res) => { setImportResult(res); toast.success(res.message); }, 'فشل استيراد الموظفين'), 'text-teal-700')}
+        {btn('pull', 'سحب من البصمة', Download, () => pullAll(r), 'text-emerald-700')}
+        {k !== 'actatek' && btn('upload', 'رفع للبصمة', Upload, () => {
+          if (!window.confirm(`رفع الموظفين من البرنامج إلى «${r.name}»؟
+
+• الموظف غير الموجود على الجهاز يُضاف.
+• الموظف الموجود يتعدل اسمه على الجهاز لو اتغير في البرنامج (بصمته وكارته تفضل زي ما هي).
+بعد الرفع يسجل كل موظف جديد بصمته أو وجهه على الجهاز.`)) return;
+          run<UploadResult>(r, 'upload', 'upload-users', (res) => { setUploadResult(res); toast.success(res.message); }, 'فشل رفع الموظفين');
+        }, 'text-indigo-700')}
       </div>
     );
   };
@@ -117,7 +150,7 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
         entityPath="/api/devices"
         entityLabel="جهاز"
         title="أجهزة البصمة"
-        subtitle="أضف الجهاز، ثم «اختبار»، ثم «استيراد الموظفين»، ثم «سحب البصمات». بعدها يتم السحب تلقائيًا كل 5 دقائق."
+        subtitle="أضف الجهاز، ثم «اختبار»، ثم «سحب من البصمة» (الموظفين والبصمات) أو «رفع للبصمة» (موظفين البرنامج للجهاز). السحب التلقائي كل 5 دقائق."
         canWrite={canWrite}
         searchPlaceholder="بحث بالاسم أو IP أو الموقع..."
         columns={[
@@ -209,16 +242,44 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
               {([['على الجهاز', pullResult?.totalOnDevice], ['جديدة', pullResult?.inserted], ['موجودة مسبقًا', pullResult?.duplicates], ['صور', pullResult?.photos ?? 0]] as [string, number | undefined][])
                 .map(([k, v]) => <div key={k} className="rounded-lg border p-2.5 text-center"><p className="text-xs text-muted-foreground">{k}</p><p className="font-bold tabular">{(v ?? 0).toLocaleString('en')}</p></div>)}
             </div>
-            <p className="text-xs text-muted-foreground">إعادة السحب لا تكرر أي بصمة. البصمات بأرقام غير مسجلة تظهر في «سجل البصمات الخام» — اضغط «استيراد الموظفين» لربطها.</p>
+            <p className="text-xs text-muted-foreground">إعادة السحب لا تكرر أي بصمة. البصمات بأرقام غير مسجلة تظهر في «سجل البصمات الخام» — اضغط «سحب من البصمة» لربطها.</p>
           </div>
           <DialogFooter><Button onClick={() => setPullResult(null)}>تم</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* نتيجة رفع الموظفين للجهاز */}
+      <Dialog open={!!uploadResult} onOpenChange={(o) => !o && setUploadResult(null)}>
+        <DialogContent className="max-w-lg" dir="rtl">
+          <DialogHeader><DialogTitle>رفع الموظفين إلى {uploadResult?.device}</DialogTitle></DialogHeader>
+          <div className="space-y-3 text-sm">
+            <p className="font-medium">{uploadResult?.message}</p>
+            <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+              {([['أضيفوا', uploadResult?.added.length], ['موجودون بالفعل', uploadResult?.existing], ['اسم اتعدل', uploadResult?.renamed ?? 0], ['لم يُرفعوا', uploadResult?.invalid.length]] as [string, number | undefined][])
+                .map(([k, v]) => <div key={k} className="rounded-lg border p-2.5"><p className="text-xs text-muted-foreground">{k}</p><p className="font-bold tabular">{(v ?? 0).toLocaleString('en')}</p></div>)}
+            </div>
+            {!!uploadResult?.added.length && (
+              <div className="max-h-40 overflow-y-auto rounded-lg border">
+                <table className="w-full text-xs"><thead className="bg-muted/60"><tr><th className="p-1.5 text-right">رقم الجهاز</th><th className="p-1.5 text-right">الاسم</th></tr></thead>
+                  <tbody>{uploadResult.added.map((u) => <tr key={u.pin} className="border-t"><td className="p-1.5 tabular">{u.pin}</td><td className="p-1.5">{u.name}</td></tr>)}</tbody></table>
+              </div>
+            )}
+            {!!uploadResult?.invalid.length && (
+              <div className="max-h-40 overflow-y-auto rounded-lg border border-amber-200">
+                <table className="w-full text-xs"><thead className="bg-amber-50"><tr><th className="p-1.5 text-right">الرقم</th><th className="p-1.5 text-right">الاسم</th><th className="p-1.5 text-right">السبب</th></tr></thead>
+                  <tbody>{uploadResult.invalid.map((u, i) => <tr key={`${u.code}-${i}`} className="border-t"><td className="p-1.5 tabular">{u.code}</td><td className="p-1.5">{u.name}</td><td className="p-1.5 text-amber-800">{u.reason}</td></tr>)}</tbody></table>
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">الجهاز يحفظ الرقم بدون أصفار في البداية (005 ← 5) — البرنامج يربطهم تلقائيًا. بعد الرفع يسجل كل موظف بصمته أو وجهه على الجهاز من قائمة المستخدمين.</p>
+          </div>
+          <DialogFooter><Button onClick={() => setUploadResult(null)}>تم</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* نتيجة استيراد الموظفين */}
       <Dialog open={!!importResult} onOpenChange={(o) => !o && setImportResult(null)}>
         <DialogContent className="max-w-lg" dir="rtl">
-          <DialogHeader><DialogTitle>استيراد الموظفين من الجهاز</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>سحب من البصمة</DialogTitle></DialogHeader>
           <div className="space-y-3 text-sm">
             <p className="font-medium">{importResult?.message}</p>
             <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
@@ -231,6 +292,21 @@ export function DevicesSection({ canWrite }: { canWrite: boolean }) {
                   <tbody>{importResult.createdList.map((u) => <tr key={u.code} className="border-t"><td className="p-1.5 tabular">{u.code}</td><td className="p-1.5">{u.name}</td></tr>)}</tbody></table>
               </div>
             )}
+            {!!importResult?.renamedList?.length && (
+              <div className="max-h-40 overflow-y-auto rounded-lg border">
+                <p className="bg-muted/60 p-1.5 text-xs font-medium">أسماء اتعدلت على الجهاز ونزلت على البرنامج</p>
+                <table className="w-full text-xs"><tbody>{importResult.renamedList.map((u) => <tr key={u.code} className="border-t"><td className="p-1.5 tabular">{u.code}</td><td className="p-1.5 text-muted-foreground">{u.from || '—'}</td><td className="p-1.5">← {u.to}</td></tr>)}</tbody></table>
+              </div>
+            )}
+            {!!importResult?.ambiguous?.length && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">الأرقام {importResult.ambiguous.join('، ')} لها أكثر من موظف في البرنامج (مثل 05 و 005) — عدّل «رقم البصمة» في ملف الموظف الصحيح ثم اسحب مرة أخرى.</p>
+            )}
+            {importResult?.pull && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-900">
+                <p className="font-medium">البصمات: {importResult.pull.message}</p>
+              </div>
+            )}
+            {importResult?.pullError && <p className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-800">البصمات: {importResult.pullError}</p>}
             <p className="text-xs text-amber-700">الموظفون الجدد أضيفوا براتب 0 — أكمل الراتب والقسم وتاريخ التعيين ويوم الراحة من صفحة الموظفين قبل حساب الرواتب.</p>
           </div>
           <DialogFooter><Button onClick={() => setImportResult(null)}>تم</Button></DialogFooter>

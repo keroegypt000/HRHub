@@ -50,20 +50,29 @@ export async function queueCommands(sn: string, commands: string[]) {
   const row = await db.setting.findUnique({ where: { key: cmdKey(sn) } });
   let list: string[] = [];
   try { list = row?.value ? (row.value.startsWith('[') ? JSON.parse(row.value) : [row.value]) : []; } catch { list = []; }
-  list.push(...commands);
-  const value = JSON.stringify(list.slice(-20));
+  // نفس الأمر المكرر (مثل «ارفع كل السجلات») لا يُضاف مرتين
+  for (const c of commands) if (!list.includes(c)) list.push(c);
+  const value = JSON.stringify(list.slice(-QUEUE_MAX));
   await db.setting.upsert({ where: { key: cmdKey(sn) }, update: { value }, create: { key: cmdKey(sn), value } });
 }
 
-/** أخذ الأوامر المعلقة بصيغة C:<id>:<cmd> ومسحها */
+/** حد الطابور (رفع موظفين كثيرين = أمر لكل موظف) وعدد الأوامر في كل رد على الجهاز */
+const QUEUE_MAX = 5000;
+const PER_REQUEST = 20;
+
+/** أخذ دفعة من الأوامر المعلقة بصيغة C:<id>:<cmd> — الباقي يُسلَّم في الطلبات التالية */
 export async function takeCommands(sn: string): Promise<string[]> {
   const row = await db.setting.findUnique({ where: { key: cmdKey(sn) } });
   if (!row?.value) return [];
-  await db.setting.delete({ where: { key: cmdKey(sn) } }).catch(() => {});
   let list: string[];
   try { list = row.value.startsWith('[') ? JSON.parse(row.value) : [row.value]; } catch { list = [row.value]; }
+  list = list.filter(Boolean);
+  const now = list.slice(0, PER_REQUEST);
+  const rest = list.slice(PER_REQUEST);
+  if (rest.length) await db.setting.update({ where: { key: cmdKey(sn) }, data: { value: JSON.stringify(rest) } }).catch(() => {});
+  else await db.setting.delete({ where: { key: cmdKey(sn) } }).catch(() => {});
   const base = Date.now() % 100000;
-  return list.filter(Boolean).map((c, i) => (c.startsWith('C:') ? c : `C:${base + i}:${c}`));
+  return now.map((c, i) => (c.startsWith('C:') ? c : `C:${base + i}:${c}`));
 }
 
 /** أوامر «ارفع كل السجلات والصور والمستخدمين» */
@@ -94,9 +103,17 @@ export async function saveDeviceUsers(sn: string, users: { pin: string; name: st
   const value = JSON.stringify(map);
   await db.setting.upsert({ where: { key: usersKey(sn) }, update: { value }, create: { key: usersKey(sn), value } });
   let renamed = 0;
+  const { pinVariants, samePin } = await import('@/lib/pin-match');
   for (const u of valid) {
-    const r = await db.employee.updateMany({ where: { OR: [{ pin: u.pin }, { code: u.pin }], name: `موظف ${u.pin}` }, data: { name: u.name } });
-    renamed += r.count;
+    // «5» على الجهاز = «005» في البرنامج — نستبدل الاسم المؤقت «موظف 5» / «موظف 005» فقط
+    const v = pinVariants(u.pin);
+    const cands = await db.employee.findMany({ where: { OR: [{ pin: { in: v } }, { code: { in: v } }], name: { startsWith: 'موظف ' } }, select: { id: true, name: true } });
+    for (const c of cands) {
+      const m = /^موظف\s+(\S+)$/.exec(c.name.trim());
+      if (!m || !samePin(m[1], u.pin)) continue;
+      await db.employee.update({ where: { id: c.id }, data: { name: u.name } });
+      renamed++;
+    }
   }
   return renamed;
 }

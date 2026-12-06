@@ -5,7 +5,8 @@ import { getDeviceUsers } from '@/lib/zk/adms';
 import { linkPunchesToEmployees } from '@/lib/link-punches';
 import { licenseLimit } from '@/lib/license';
 
-export const AUTO_NOTE = 'أضيف تلقائيًا من جهاز البصمة — أكمل بياناته';
+import { AUTO_NOTE } from '@/lib/pin-match';
+export { AUTO_NOTE };
 
 /** ينشئ موظفين للأرقام غير المسجلة ويربط بصماتهم ويحسب حضورهم — يرجع عدد الموظفين الجدد */
 export async function ensureEmployeesForPins(pins: Iterable<string>, sn: string): Promise<number> {

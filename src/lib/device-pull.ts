@@ -154,8 +154,9 @@ export async function pullAllLocalDevices(): Promise<void> {
 }
 
 export interface ImportUsersResult {
-  onDevice: number; created: number; existing: number; linkedPunches: number;
-  createdList: { code: string; name: string }[]; message: string;
+  onDevice: number; created: number; existing: number; linkedPunches: number; renamed: number;
+  createdList: { code: string; name: string }[]; renamedList: { code: string; from: string; to: string }[];
+  ambiguous: string[]; message: string;
 }
 
 /**
@@ -194,28 +195,47 @@ export async function importDeviceUsers(deviceId: string, userId?: string | null
   const unique = new Map<string, string>();
   for (const u of users) if (u.pin && !unique.has(u.pin)) unique.set(u.pin, u.name);
 
+  const { matchEmployeeByPin, nameFromDevice, IMPORT_NOTE } = await import('@/lib/pin-match');
   let created = 0; let existing = 0;
   const createdList: { code: string; name: string }[] = [];
+  const renamedList: { code: string; from: string; to: string }[] = [];
+  const ambiguous: string[] = [];
   const toLink: string[] = [];
   for (const [pin, rawName] of unique) {
-    const found = await db.employee.findFirst({ where: { OR: [{ pin }, { code: pin }] }, select: { id: true } });
-    if (found) { existing++; toLink.push(found.id); continue; }
+    // «5» على الجهاز = الموظف «005» في البرنامج (نفس الرقم بدون الأصفار)
+    const found = await matchEmployeeByPin(pin);
+    if (found === 'ambiguous') { ambiguous.push(pin); continue; }
+    if (found) {
+      existing++; toLink.push(found.id);
+      const emp = await db.employee.findUnique({ where: { id: found.id }, select: { code: true, name: true, nameEn: true, pin: true } });
+      if (!emp) continue;
+      // الاسم اللي اتعدل على الجهاز ينزل على البرنامج + رقم الجهاز يُحفظ لو فاضي
+      const patch = nameFromDevice(emp, rawName, pin);
+      const data = { ...(patch || {}), ...(emp.pin ? {} : { pin }) };
+      if (Object.keys(data).length) await db.employee.update({ where: { id: found.id }, data });
+      if (patch) renamedList.push({ code: emp.code, from: patch.name ? emp.name : (emp.nameEn || ''), to: (patch.name || patch.nameEn)! });
+      continue;
+    }
     const name = rawName || `موظف ${pin}`;
-    const emp = await db.employee.create({ data: { code: pin, pin, name, status: 'active', basicSalary: 0, notes: `مستورد من جهاز البصمة ${device.name}` } });
+    const emp = await db.employee.create({ data: { code: pin, pin, name, status: 'active', basicSalary: 0, notes: `${IMPORT_NOTE} ${device.name}` } });
     created++; toLink.push(emp.id); createdList.push({ code: pin, name });
   }
   const linkedPunches = await linkPunchesToEmployees(toLink);
 
   await logAudit({
     userId: userId || undefined, action: 'create', entity: 'employee', entityId: device.id,
-    description: `استيراد موظفين من الجهاز ${device.name}: ${created} جديد، ${existing} موجود، ربط ${linkedPunches} بصمة`,
+    description: `سحب الموظفين من الجهاز ${device.name}: ${created} جديد، ${existing} موجود، ${renamedList.length} اسم اتعدل، ربط ${linkedPunches} بصمة`
+      + (renamedList.length ? ` — ${renamedList.slice(0, 20).map((r) => `${r.code}: ${r.from || '—'} ← ${r.to}`).join('، ')}` : '')
+      + (ambiguous.length ? ` — أرقام مكررة لم تُربط: ${ambiguous.join('، ')}` : ''),
   });
 
   return {
-    onDevice: unique.size, created, existing, linkedPunches, createdList,
-    message: created
+    onDevice: unique.size, created, existing, linkedPunches, createdList, renamed: renamedList.length, renamedList, ambiguous,
+    message: (created
       ? `تمت إضافة ${created} موظف من الجهاز وربط ${linkedPunches} بصمة — أكمل بياناتهم (الراتب، القسم، تاريخ التعيين) من صفحة الموظفين`
-      : `كل موظفي الجهاز (${unique.size}) موجودون في النظام — رُبطت ${linkedPunches} بصمة`,
+      : `كل موظفي الجهاز (${unique.size}) موجودون في النظام — رُبطت ${linkedPunches} بصمة`)
+      + (renamedList.length ? ` — اتحدّث اسم ${renamedList.length} موظف من الجهاز` : '')
+      + (ambiguous.length ? ` — تنبيه: الأرقام ${ambiguous.join('، ')} لها أكثر من موظف في البرنامج (مثل 05 و 005) — صحّح رقم البصمة يدويًا` : ''),
   };
 }
 
