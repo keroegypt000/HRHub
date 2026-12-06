@@ -187,20 +187,12 @@ export function ReportsSection({ companyName = '' }: { companyName?: string }) {
   const exportReport = async () => {
     setExporting(true);
     try {
-      const { buildReportXlsx } = await import('@/lib/report-xlsx');
-      const buf = await buildReportXlsx({
+      const { downloadReportXlsx } = await import('@/lib/report-xlsx');
+      await downloadReportXlsx({
         title: String(reportLabel), filters: String(filtersText), headers: headers.map(String),
         rows: display.map((d) => d.row as Cell[]), totals: totals || null,
         kpis: kpis.map((k) => ({ label: String(k.label), value: k.value as Cell })),
-        fetchImage: async (id) => {
-          const r = await fetch(`/api/files/${id}`, { credentials: 'same-origin' });
-          return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
-        },
-      });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-      a.download = `hrhub-${type}-${from}-${to}.xlsx`;
-      a.click();
+      }, `hrhub-${type}-${from}-${to}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذر تصدير الملف');
     } finally {

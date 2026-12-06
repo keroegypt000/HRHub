@@ -31,4 +31,17 @@ describe('report Excel export', () => {
     expect(imgs[0].range.tl.nativeRow).toBe(4);              // الصف الخامس (يبدأ من صفر)
     expect(imgs[0].range.tl.nativeCol).toBe(2);              // عمود الصورة
   });
+
+  it('colours subtotal rows (employee totals in punch movements)', async () => {
+    const buf = await buildReportXlsx({
+      title: 't', headers: ['الاسم', 'الساعات'], rows: [['أحمد', '8:00'], ['إجمالي أحمد', '8:00']], subtotalRows: [1],
+      totals: ['الإجمالي', '8:00'], fetchImage: async () => null,
+    });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf);
+    const ws = wb.worksheets[0];
+    expect(ws.getRow(5).font?.bold).toBeFalsy();
+    expect(ws.getRow(6).font?.bold).toBe(true);
+    expect(ws.getRow(7).getCell(1).value).toBe('الإجمالي');
+  });
 });

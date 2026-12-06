@@ -84,16 +84,16 @@ export function LeaveBalancesSection({ companyName }: { companyName: string }) {
     { key: 'other', header: 'إجازات مأخوذة', render: (r) => <span className="block max-w-56 whitespace-normal text-xs text-muted-foreground">{Object.entries(r.leavesTaken).map(([k, v]) => `${k}: ${d1(v)}`).join(' · ') || '—'}</span>, hideOnMobile: true },
   ];
 
-  const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const exportCsv = () => {
+  const exportCsv = async () => {
     const head = ['الرقم', 'الموظف', 'القسم', 'تاريخ التعيين', 'رصيد افتتاحي', 'المستحق (يوم)', 'المستخدم (يوم)', 'الرصيد (يوم)', 'أجر اليوم', 'قيمة الرصيد'];
-    const lines = [
-      [`أرصدة الإجازات حتى ${asOf}`], head,
-      ...shown.map((r) => [r.employee.code, r.employee.name, r.employee.department?.name || '', r.hireDate ? fmtDate(r.hireDate) : '', r.opening?.balance ?? '', r.accrued, r.used, r.balance, r.dayRate, r.value]),
-      ['', 'الإجمالي', '', '', '', t.accrued, t.used, t.balance, '', t.value],
-    ];
-    const blob = new Blob(['﻿' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `leave-balances-${asOf}.csv`; a.click();
+    try {
+      const { downloadReportXlsx } = await import('@/lib/report-xlsx');
+      await downloadReportXlsx({
+        title: 'أرصدة الإجازات', filters: `حتى ${asOf}`, headers: head,
+        rows: shown.map((r) => [r.employee.code, r.employee.name, r.employee.department?.name || '', r.hireDate ? fmtDate(r.hireDate) : '', r.opening?.balance ?? '', r.accrued, r.used, r.balance, r.dayRate, r.value]),
+        totals: ['', 'الإجمالي', '', '', '', t.accrued, t.used, t.balance, '', t.value],
+      }, `leave-balances-${asOf}`);
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذر تصدير الملف'); }
   };
 
   const print = () => {

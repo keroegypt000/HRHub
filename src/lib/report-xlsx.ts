@@ -11,6 +11,8 @@ export interface ReportXlsxInput {
   rows: XCell[][];
   totals?: XCell[] | null;
   kpis?: { label: string; value: XCell }[];
+  /** أرقام صفوف (من rows) تتلون كإجمالي فرعي — مثل «إجمالي الموظف» */
+  subtotalRows?: number[];
   /** يجيب بايتات الصورة لرقم الملف (null لو مش موجودة) */
   fetchImage: (id: string) => Promise<Uint8Array | null>;
 }
@@ -66,7 +68,8 @@ export async function buildReportXlsx(input: ReportXlsxInput): Promise<ArrayBuff
     }
   }));
 
-  for (const r of input.rows) {
+  const subtotal = new Set(input.subtotalRows || []);
+  input.rows.forEach((r, ri) => {
     const row = ws.addRow(r.map((v) => (String(v).startsWith('photo:') ? '' : v)));
     row.alignment = { vertical: 'middle', wrapText: true };
     let hasPhoto = false;
@@ -79,7 +82,11 @@ export async function buildReportXlsx(input: ReportXlsxInput): Promise<ArrayBuff
       ws.addImage(img, { tl: { col: i + 0.1, row: row.number - 1 + 0.08 }, ext: { width: PHOTO_PX, height: PHOTO_PX }, editAs: 'oneCell' });
     });
     if (hasPhoto) row.height = PHOTO_PX * 0.75 + 8; // النقاط = بكسل × 0.75
-  }
+    if (subtotal.has(ri)) {
+      row.font = { bold: true, color: { argb: 'FF065F46' } };
+      row.eachCell({ includeEmpty: true }, (c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } }; });
+    }
+  });
 
   if (input.totals?.length) ws.addRow(input.totals).font = { bold: true };
   if (input.kpis?.length) {
@@ -88,4 +95,21 @@ export async function buildReportXlsx(input: ReportXlsxInput): Promise<ArrayBuff
     for (const k of input.kpis) ws.addRow([k.label, k.value]);
   }
   return wb.xlsx.writeBuffer() as Promise<ArrayBuffer>;
+}
+
+/** المتصفح: يبني الملف بالصور وينزّله — كل شاشة تصدّر Excel تستخدم دي */
+export async function downloadReportXlsx(input: Omit<ReportXlsxInput, 'fetchImage'>, fileName: string): Promise<void> {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('sid') : null;
+  const buf = await buildReportXlsx({
+    ...input,
+    fetchImage: async (id) => {
+      const r = await fetch(`/api/files/${id}`, { credentials: 'same-origin', headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+    },
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }

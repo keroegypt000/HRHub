@@ -80,17 +80,28 @@ export function PunchMovementsSection({ companyName = '' }: { companyName?: stri
   const totalMinutes = groups.reduce((s, g) => s + g.minutes, 0);
   const companyLabel = companyId === 'all' ? 'كل الشركات' : companyId === 'none' ? 'بدون شركة' : companies.find((c) => c.value === companyId)?.label || '';
 
-  const exportCsv = () => {
-    const head = ['رقم الموظف', 'الاسم', 'التاريخ', 'اليوم', 'وقت الحركة', 'نوع العملية', 'مجموع الساعات', 'الصورة', 'وصف الجهاز', 'عنوان الشبكة'];
-    const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines: unknown[][] = [[`حركات البصمة ${from} → ${to} — ${companyLabel}`], head];
-    for (const g of groups) {
-      for (const r of g.rows) lines.push([r.code, r.name, r.date, r.day, r.time, r.kind, r.minutes !== null ? fmtHM(r.minutes) : '', r.photoId ? 'نعم' : '', r.device, r.ip]);
-      lines.push(['', `إجمالي ${g.name}`, `${g.days} يوم`, '', '', '', fmtHM(g.minutes)]);
+  const [exporting, setExporting] = useState(false);
+  const exportXlsx = async () => {
+    setExporting(true);
+    try {
+      const { downloadReportXlsx } = await import('@/lib/report-xlsx');
+      const head = ['رقم الموظف', 'الاسم', 'التاريخ', 'اليوم', 'وقت الحركة', 'نوع العملية', 'مجموع الساعات', 'الصورة', 'وصف الجهاز', 'عنوان الشبكة'];
+      const out: (string | number)[][] = [];
+      const subtotalRows: number[] = [];
+      for (const g of groups) {
+        for (const r of g.rows) out.push([r.code, r.name, r.date, r.day, r.time, r.kind, r.minutes !== null ? fmtHM(r.minutes) : '', r.photoId ? `photo:${r.photoId}` : '', r.device, r.ip]);
+        subtotalRows.push(out.length);
+        out.push(['', `إجمالي ${g.name}`, `${g.days} يوم · ${g.rows.length} حركة`, '', '', '', fmtHM(g.minutes), '', '', '']);
+      }
+      await downloadReportXlsx({
+        title: 'حركات البصمة بالصور', filters: `${from} → ${to} — ${companyLabel}`, headers: head, rows: out, subtotalRows,
+        totals: ['', 'الإجمالي', '', '', '', '', fmtHM(totalMinutes), '', '', ''],
+      }, `punch-movements-${from}-${to}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذر تصدير الملف');
+    } finally {
+      setExporting(false);
     }
-    lines.push(['', 'الإجمالي', '', '', '', '', fmtHM(totalMinutes)]);
-    const blob = new Blob(['﻿' + lines.map((l) => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `punch-movements-${from}-${to}.csv`; a.click();
   };
 
   const print = () => {
@@ -116,7 +127,7 @@ export function PunchMovementsSection({ companyName = '' }: { companyName?: stri
         subtitle="كل حركة بوقتها وصورتها، ومجموع الساعات اليومي من أول بصمة إلى آخر بصمة"
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={exportCsv} disabled={!rows.length}><Download className="h-4 w-4" /> تصدير Excel</Button>
+            <Button variant="outline" size="sm" onClick={exportXlsx} disabled={!rows.length || exporting}><Download className={`h-4 w-4 ${exporting ? "animate-pulse" : ""}`} /> {exporting ? "جارٍ التصدير..." : "تصدير Excel"}</Button>
             <Button variant="outline" size="sm" onClick={print} disabled={!rows.length}><Printer className="h-4 w-4" /> طباعة</Button>
             <Button size="sm" onClick={load}><RefreshCcw className={cn('h-4 w-4', loading && 'animate-spin')} /> تحديث</Button>
           </>
