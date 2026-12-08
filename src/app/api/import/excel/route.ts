@@ -85,6 +85,11 @@ export async function POST(req: NextRequest) {
             ...(yesNo(r['يستحق الإضافي']) !== undefined ? { otEligible: yesNo(r['يستحق الإضافي']) } : {}),
             ...(yesNo(r['معفى من البصمة']) !== undefined ? { attendanceExempt: yesNo(r['معفى من البصمة']) } : {}),
           };
+          // الرقم المدني ما يتكررش (البرنامج بيراجعه بنفسه — على SQL Server مفيش قيد UNIQUE عليه)
+          if (data.civilId) {
+            const other = await db.employee.findFirst({ where: { civilId: String(data.civilId), NOT: { code } }, select: { name: true, code: true } });
+            if (other) throw new Error(`الرقم المدني ${data.civilId} مسجل للموظف ${other.name} (${other.code})`);
+          }
           if (exists) {
             const row = await db.employee.update({ where: { code }, data });
             importedIds.push(row.id);

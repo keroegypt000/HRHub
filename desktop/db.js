@@ -152,4 +152,32 @@ const { PrismaClient } = require('.prisma/client-mssql/default');
   return runNode(serverDir, code, { DATABASE_URL: url }, null, 600_000);
 }
 
-module.exports = { mssqlUrl, encryptPassword, decryptPassword, testMssql, migrateToMssql, backupMssql, explain };
+const RELAX_CODE = `
+const { PrismaClient } = require('.prisma/client-mssql/default');
+(async () => {
+  const c = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+  const want = JSON.parse(process.env.RELAX_LIST || '[]');
+  const dropped = [];
+  try {
+    for (const w of want) {
+      if (!/^\\w+$/.test(w.table) || !/^\\w+$/.test(w.name)) continue;
+      const rows = await c.$queryRawUnsafe(
+        "SELECT CAST(i.is_unique_constraint AS int) AS uc FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id " +
+        "WHERE SCHEMA_NAME(t.schema_id) = 'dbo' AND t.name = @P1 AND i.name = @P2 AND i.is_unique = 1 AND i.is_primary_key = 0", w.table, w.name);
+      if (!rows.length) continue;
+      const sql = rows[0].uc ? 'ALTER TABLE [dbo].[' + w.table + '] DROP CONSTRAINT [' + w.name + ']' : 'DROP INDEX [' + w.name + '] ON [dbo].[' + w.table + ']';
+      await c.$executeRawUnsafe(sql);
+      dropped.push(w.name);
+    }
+    console.log(JSON.stringify({ ok: true, dropped }));
+  } catch (e) { console.log(JSON.stringify({ ok: false, message: String(e && e.message || e) })); }
+  finally { await c.$disconnect(); }
+})();
+`;
+
+/** يشيل قيود UNIQUE القديمة من الحقول الاختيارية (لا يمس أي بيانات) — قبل تجهيز الجداول */
+function relaxUniques(serverDir, url, list) {
+  return runNode(serverDir, RELAX_CODE, { DATABASE_URL: url, RELAX_LIST: JSON.stringify(list || []) }, null, 120_000);
+}
+
+module.exports = { relaxUniques, mssqlUrl, encryptPassword, decryptPassword, testMssql, migrateToMssql, backupMssql, explain };

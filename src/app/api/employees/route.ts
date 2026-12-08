@@ -1,7 +1,7 @@
 import { linkPunchesToEmployees } from '@/lib/link-punches';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { requireRead, requireWrite, handle, ok } from '@/lib/api';
+import { requireRead, requireWrite, handle, ok, HttpError } from '@/lib/api';
 import { crudList, crudCreate, CrudConfig } from '@/lib/crud';
 import { num } from '@/lib/calc';
 import { refreshContractStatuses } from '@/lib/contracts';
@@ -33,6 +33,19 @@ async function companyFromLocation(data: Record<string, unknown>) {
   }
 }
 
+/**
+ * الرقم المدني ما يتكررش لموظفين اتنين. القاعدة كانت بتمنعه بقيد UNIQUE، بس على SQL Server القيد ده
+ * كان بيمنع كمان أكتر من موظف من غير رقم مدني — فالمراجعة هنا في البرنامج لكل أنواع القواعد.
+ */
+async function checkCivilId(data: Record<string, unknown>, selfId?: string) {
+  if (!('civilId' in data)) return;
+  const v = typeof data.civilId === 'string' ? data.civilId.trim() : data.civilId;
+  data.civilId = v === '' || v === undefined ? null : v;
+  if (data.civilId === null) return;
+  const other = await db.employee.findFirst({ where: { civilId: String(data.civilId), ...(selfId ? { NOT: { id: selfId } } : {}) }, select: { name: true, code: true } });
+  if (other) throw new HttpError(400, `الرقم المدني ${data.civilId} مسجل للموظف ${other.name} (${other.code})`);
+}
+
 export const cfg: CrudConfig = {
   model: 'employee',
   entity: 'employees',
@@ -51,13 +64,14 @@ export const cfg: CrudConfig = {
   },
   dateFields: ['birthDate', 'hireDate', 'openingLeaveDate'],
   beforeCreate: async (data) => {
+    await checkCivilId(data);
     await companyFromLocation(data);
     // pin افتراضي = الرقم الوظيفي
     if (!data.pin && data.code) data.pin = String(data.code);
     if (data.basicSalary !== undefined) data.basicSalary = num(data.basicSalary);
     return normalizeOptions(data);
   },
-  beforeUpdate: async (data) => { await companyFromLocation(data); return normalizeOptions(data); },
+  beforeUpdate: async (data, existing) => { await checkCivilId(data, String(existing.id)); await companyFromLocation(data); return normalizeOptions(data); },
   describe: (row) => `${row.name} (${row.code})`,
 };
 

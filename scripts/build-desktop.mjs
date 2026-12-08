@@ -10,7 +10,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { toMssql } from './mssql-schema.mjs';
+import { toMssql, toMssqlPush, relaxedUniques } from './mssql-schema.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STAGE = path.join(os.tmpdir(), 'hbd');
@@ -61,6 +61,9 @@ for (const f of fs.readdirSync(SERVER)) if (f.startsWith('.env')) fs.rmSync(path
 fs.mkdirSync(path.join(APP, 'prisma'), { recursive: true });
 fs.writeFileSync(path.join(APP, 'prisma', 'schema.prisma'), schema);
 fs.writeFileSync(path.join(APP, 'prisma', 'schema-mssql.prisma'), schemaMssql);
+// تجهيز جداول SQL Server: من غير UNIQUE على الحقول الاختيارية (SQL Server بيعتبر الفاضي مكرر)
+fs.writeFileSync(path.join(APP, 'prisma', 'schema-mssql-push.prisma'), toMssqlPush(schemaMssql));
+fs.writeFileSync(path.join(APP, 'prisma', 'mssql-relaxed.json'), JSON.stringify(relaxedUniques(schemaMssql), null, 2));
 // محرك SQLite لويندوز لازم يكون موجود داخل السيرفر
 const engines = fs.readdirSync(path.join(SERVER, 'node_modules', '.prisma', 'client')).filter((f) => f.includes('query_engine'));
 if (!engines.some((f) => f.includes('windows'))) throw new Error('محرك Prisma لويندوز غير موجود في مخرجات السيرفر');

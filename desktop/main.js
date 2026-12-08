@@ -111,10 +111,22 @@ function backup(manual = false) {
 }
 
 /** إنشاء/تحديث جداول قاعدة البيانات حسب نسخة البرنامج (prisma db push — لا يحذف بيانات) */
-function syncDatabase(d = config.database) {
+async function syncDatabase(d = config.database) {
+  // SQL Server: قيد UNIQUE على حقل اختياري بيمنع أكتر من سجل فاضي — نشيله الأول (بدون لمس البيانات)
+  const relaxFile = path.join(RES, 'prisma', 'mssql-relaxed.json');
+  if (isMssql(d) && fs.existsSync(relaxFile)) {
+    const r = await dbx.relaxUniques(path.join(RES, 'server'), serverEnv(d).DATABASE_URL, JSON.parse(fs.readFileSync(relaxFile, 'utf8')));
+    log(`relax uniques: ${JSON.stringify(r)}`);
+    if (!r.ok) return String(r.message);
+  }
+  return pushSchema(d);
+}
+
+function pushSchema(d) {
   return new Promise((resolve) => {
     const cli = path.join(RES, 'prisma-cli', 'node_modules', 'prisma', 'build', 'index.js');
-    const schema = path.join(RES, 'prisma', isMssql(d) ? 'schema-mssql.prisma' : 'schema.prisma');
+    const pushMssql = path.join(RES, 'prisma', 'schema-mssql-push.prisma');
+    const schema = path.join(RES, 'prisma', isMssql(d) ? (fs.existsSync(pushMssql) ? 'schema-mssql-push.prisma' : 'schema-mssql.prisma') : 'schema.prisma');
     if (!fs.existsSync(cli)) { log('prisma cli missing — skip db sync'); return resolve(true); }
     const env = serverEnv(d);
     const engine = fs.readdirSync(path.join(RES, 'prisma-cli', 'node_modules', '@prisma', 'engines')).find((f) => /^schema-engine.*\.exe$/.test(f));

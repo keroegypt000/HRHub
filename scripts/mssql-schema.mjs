@@ -70,3 +70,52 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   const src = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', 'prisma', 'schema.prisma');
   process.stdout.write(toMssql(fs.readFileSync(src, 'utf8')));
 }
+
+/**
+ * نسخة «تجهيز الجداول» لـ SQL Server (prisma db push فقط — العميل يتولد من toMssql كما هو):
+ * SQL Server يعتبر أي NULL مكرر في فهرس UNIQUE (يسمح بقيمة فاضية واحدة بس)، فحقل اختياري @unique
+ * زي User.employeeId أو Employee.civilId كان بيمنع مستخدم/موظف تاني بخانة فاضية («قيمة مكررة»).
+ * هنا نشيل @unique من الحقول الاختيارية ونحط فهرس عادي، والعلاقة 1:1 تتكتب 1:n (نفس الأعمدة والقيود في القاعدة)،
+ * والبرنامج نفسه بيمنع تكرار القيم الموجودة. db push بيشيل فهرس UNIQUE القديم من غير ما يلمس أي بيانات.
+ */
+export function toMssqlPush(mssql) {
+  const s = mssql.replace(/\r\n/g, '\n');
+  const relNames = new Set();
+  const out = s.replace(/model (\w+) \{([\s\S]*?)\n\}/g, (_all, name, body) => {
+    const lines = body.split('\n');
+    const fixed = new Set();
+    const res = lines.map((l) => {
+      const m = /^(\s*)(\w+)(\s+)(\w+)\?(\s+.*)$/.exec(l);
+      if (!m || l.trim().startsWith('//')) return l;
+      const ci = m[5].indexOf('//');
+      const attrs = ci >= 0 ? m[5].slice(0, ci) : m[5];
+      if (!/@unique\b(?!\()/.test(attrs) && !/@unique\(\s*map:/.test(attrs)) return l;
+      fixed.add(m[2]);
+      return l.replace(/\s*@unique(\([^)]*\))?/, '');
+    });
+    for (const l of res) {
+      const r = /@relation\("(\w+)",\s*fields:\s*\[(\w+)\]/.exec(l);
+      if (r && fixed.has(r[2])) relNames.add(r[1]);
+    }
+    const idx = [...fixed].filter((f) => !new RegExp(`@@index\(\[${f}\]\)`).test(body)).map((f) => `  @@index([${f}])`);
+    return `model ${name} {${res.join('\n')}${idx.length ? '\n' + idx.join('\n') : ''}\n}`;
+  });
+  // الطرف التاني من العلاقة 1:1 يبقى قائمة (الجداول نفسها ما بتتغيرش)
+  return out.replace(/^(\s*\w+\s+)(\w+)\?(\s+@relation\("(\w+)"\))/gm, (all, a, type, b, rel) => (relNames.has(rel) ? `${a}${type}[]${b}` : all));
+}
+
+/** أسماء قيود UNIQUE اللي toMssqlPush بيشيلها: [{ table, name }] — البرنامج يشيلها من القواعد القديمة */
+export function relaxedUniques(mssql) {
+  const list = [];
+  for (const [, name, body] of mssql.replace(/\r\n/g, '\n').matchAll(/model (\w+) \{([\s\S]*?)\n\}/g)) {
+    for (const l of body.split('\n')) {
+      const m = /^\s*(\w+)\s+\w+\?(\s+.*)$/.exec(l);
+      if (!m || l.trim().startsWith('//')) continue;
+      const ci = m[2].indexOf('//');
+      const attrs = ci >= 0 ? m[2].slice(0, ci) : m[2];
+      const u = /@unique(?:\(\s*map:\s*"(\w+)"\s*\))?/.exec(attrs);
+      if (u) list.push({ table: name, name: u[1] || `${name}_${m[1]}_key` });
+    }
+  }
+  return list;
+}
